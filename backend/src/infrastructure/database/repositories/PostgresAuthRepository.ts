@@ -1,6 +1,6 @@
 import { Pool } from 'pg';
 import { AuthSessionContext, AuthUser, toUserRole, toUserStatus } from '../../../domain/entities/AuthUser.js';
-import { IAuthRepository } from '../../../domain/repositories/IAuthRepository.js';
+import { IAuthRepository, LinkOAuthAccountInput } from '../../../domain/repositories/IAuthRepository.js';
 
 interface AuthUserRow {
   id: string;
@@ -45,6 +45,49 @@ export class PostgresAuthRepository implements IAuthRepository {
       [id]
     );
     return result.rows[0] ? mapUser(result.rows[0]) : null;
+  }
+
+  async findUserByOAuth(provider: string, providerUserId: string): Promise<AuthUser | null> {
+    const result = await this.pool.query<AuthUserRow>(
+      `SELECT u.id, u.organization_id, u.email, u.full_name, u.avatar_url, u.role, u.status, u.password_hash
+       FROM auth_oauth_accounts oa
+       JOIN users u ON u.id = oa.user_id
+       WHERE oa.provider = $1 AND oa.provider_user_id = $2
+       LIMIT 1;`,
+      [provider, providerUserId]
+    );
+    return result.rows[0] ? mapUser(result.rows[0]) : null;
+  }
+
+  async linkOAuthAccount(input: LinkOAuthAccountInput): Promise<AuthUser> {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query(
+        `INSERT INTO auth_oauth_accounts (user_id, provider, provider_user_id, email)
+         VALUES ($1, $2, $3, $4)
+         ON CONFLICT (provider, provider_user_id)
+         DO UPDATE SET email = EXCLUDED.email, updated_at = NOW();`,
+        [input.userId, input.provider, input.providerUserId, input.email]
+      );
+
+      const userResult = await client.query<AuthUserRow>(
+        `UPDATE users
+         SET avatar_url = COALESCE(avatar_url, $2),
+             status = CASE WHEN $3 AND status = 'INVITED' THEN 'ACTIVE' ELSE status END,
+             updated_at = NOW()
+         WHERE id = $1
+         RETURNING id, organization_id, email, full_name, avatar_url, role, status, password_hash;`,
+        [input.userId, input.avatarUrl || null, Boolean(input.activateIfInvited)]
+      );
+      await client.query('COMMIT');
+      return mapUser(userResult.rows[0]);
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
   }
 
   async createRefreshToken(

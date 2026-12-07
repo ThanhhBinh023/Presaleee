@@ -1,17 +1,21 @@
 import { Request, Response, NextFunction } from 'express';
 import { AppError, ForbiddenError, UnauthorizedError, ValidationError } from '../../domain/errors/AppError.js';
-import { GetCurrentUserUseCase, LoginUseCase, RefreshSessionUseCase, LogoutUseCase, ForgotPasswordUseCase, ResetPasswordUseCase } from '../../application/use-cases/AuthUseCases.js';
+import { GetCurrentUserUseCase, LoginUseCase, RefreshSessionUseCase, LogoutUseCase, ForgotPasswordUseCase, ResetPasswordUseCase, GoogleOAuthLoginUseCase } from '../../application/use-cases/AuthUseCases.js';
 import { RegisterUseCase } from '../../application/use-cases/UserUseCases.js';
+import { GoogleOAuthService } from '../../application/services/GoogleOAuthService.js';
 import { AuthSessionContext } from '../../domain/entities/AuthUser.js';
 import { env } from '../../infrastructure/config/env.js';
 
 const ACCESS_COOKIE = 'presaleee_access';
 const REFRESH_COOKIE = 'presaleee_refresh';
+const OAUTH_STATE_COOKIE = 'presaleee_oauth_state';
 const ACCESS_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 const REFRESH_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+const OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
 // The access cookie must accompany every protected route; only the refresh cookie is auth-endpoint scoped.
 const ACCESS_COOKIE_PATH = '/api/v1';
 const REFRESH_COOKIE_PATH = '/api/v1/auth';
+const OAUTH_STATE_COOKIE_PATH = '/api/v1/auth/oauth';
 
 function cookieOptions(maxAge: number, path: string) {
   return {
@@ -80,7 +84,9 @@ export class AuthController {
     private readonly currentUserUseCase: GetCurrentUserUseCase,
     private readonly forgotPasswordUseCase: ForgotPasswordUseCase,
     private readonly resetPasswordUseCase: ResetPasswordUseCase,
-    private readonly registerUseCase: RegisterUseCase
+    private readonly registerUseCase: RegisterUseCase,
+    private readonly googleOAuthService: GoogleOAuthService,
+    private readonly googleOAuthLoginUseCase: GoogleOAuthLoginUseCase
   ) {}
 
   register = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
@@ -151,5 +157,71 @@ export class AuthController {
       clearSessionCookies(res);
       res.status(200).json({ success: true, data: { message: 'Password reset successfully. Please sign in.' } });
     } catch (error) { next(error); }
+  };
+
+  oauthProviders = async (_req: Request, res: Response): Promise<void> => {
+    res.status(200).json({
+      success: true,
+      data: {
+        google: this.googleOAuthService.isConfigured()
+      }
+    });
+  };
+
+  googleOAuthStart = async (_req: Request, res: Response): Promise<void> => {
+    const frontendBase = env.frontendUrl.replace(/\/$/, '');
+    try {
+      const { url, stateCookieValue } = this.googleOAuthService.createAuthorizationRequest();
+      res.cookie(OAUTH_STATE_COOKIE, stateCookieValue, {
+        httpOnly: true,
+        secure: env.authCookieSecure,
+        sameSite: 'lax',
+        path: OAUTH_STATE_COOKIE_PATH,
+        maxAge: OAUTH_STATE_TTL_MS
+      });
+      res.redirect(302, url);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Unable to start Google sign-in.';
+      res.redirect(302, `${frontendBase}/#signin?oauth_error=${encodeURIComponent(message)}`);
+    }
+  };
+
+  googleOAuthCallback = async (req: Request, res: Response): Promise<void> => {
+    const frontendBase = env.frontendUrl.replace(/\/$/, '');
+    const stateCookie = cookieValue(req, OAUTH_STATE_COOKIE);
+    res.clearCookie(OAUTH_STATE_COOKIE, {
+      httpOnly: true,
+      secure: env.authCookieSecure,
+      sameSite: 'lax',
+      path: OAUTH_STATE_COOKIE_PATH,
+      maxAge: 0
+    });
+
+    try {
+      const oauthError = typeof req.query.error === 'string' ? req.query.error : undefined;
+      if (oauthError) {
+        const message = oauthError === 'access_denied'
+          ? 'Google sign-in was cancelled.'
+          : 'Google sign-in failed. Please try again.';
+        res.redirect(302, `${frontendBase}/#signin?oauth_error=${encodeURIComponent(message)}`);
+        return;
+      }
+
+      const returnedState = typeof req.query.state === 'string' ? req.query.state : undefined;
+      const code = typeof req.query.code === 'string' ? req.query.code : undefined;
+      if (!code) {
+        throw new ValidationError('Missing authorization code from Google.');
+      }
+
+      const statePayload = this.googleOAuthService.verifyStateCookie(stateCookie, returnedState);
+      const profile = await this.googleOAuthService.exchangeCodeForProfile(code, statePayload.codeVerifier);
+      const session = await this.googleOAuthLoginUseCase.execute(profile, sessionContext(req));
+
+      setSessionCookies(res, session.accessToken, session.refreshToken);
+      res.redirect(302, `${frontendBase}/#overview`);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Google sign-in failed. Please try again.';
+      res.redirect(302, `${frontendBase}/#signin?oauth_error=${encodeURIComponent(message)}`);
+    }
   };
 }

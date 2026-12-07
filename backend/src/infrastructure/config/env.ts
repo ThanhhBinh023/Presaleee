@@ -17,6 +17,9 @@ export interface AppConfig {
   authCookieSameSite: 'strict' | 'lax' | 'none';
   frontendUrl: string;
   passwordResetTokenTtlMinutes: number;
+  googleOAuthClientId: string;
+  googleOAuthClientSecret: string;
+  googleOAuthRedirectUri: string;
 }
 
 const cookieSameSite = (process.env.AUTH_COOKIE_SAME_SITE || 'lax').toLowerCase();
@@ -44,6 +47,11 @@ export const env: AppConfig = {
   authCookieSecure: process.env.AUTH_COOKIE_SECURE === 'true',
   authCookieSameSite: cookieSameSite as AppConfig['authCookieSameSite'],
   frontendUrl: process.env.FRONTEND_URL || 'http://localhost:5173',
-  passwordResetTokenTtlMinutes
+  passwordResetTokenTtlMinutes,
+  googleOAuthClientId: process.env.GOOGLE_OAUTH_CLIENT_ID || '',
+  googleOAuthClientSecret: process.env.GOOGLE_OAUTH_CLIENT_SECRET || '',
+  googleOAuthRedirectUri:
+    process.env.GOOGLE_OAUTH_REDIRECT_URI ||
+    `http://localhost:${parseInt(process.env.PORT || '5000', 10)}/api/v1/auth/oauth/google/callback`
 };
 

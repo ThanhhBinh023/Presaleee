@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ArrowRight,
   Sparkles,
@@ -49,6 +49,48 @@ export const SignIn: React.FC<SignInProps> = ({ onBackToHome, onLoginSuccess }) 
   const [formError, setFormError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [devResetUrl, setDevResetUrl] = useState<string | null>(null);
+  const [googleOAuthEnabled, setGoogleOAuthEnabled] = useState<boolean>(true);
+  const [isRedirectingGoogle, setIsRedirectingGoogle] = useState(false);
+
+  useEffect(() => {
+    const readOAuthError = () => {
+      const hash = window.location.hash;
+      const queryIndex = hash.indexOf('?');
+      if (queryIndex < 0) return;
+      const params = new URLSearchParams(hash.slice(queryIndex + 1));
+      const oauthError = params.get('oauth_error');
+      if (oauthError) {
+        setFormError(oauthError);
+        window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}#signin`);
+      }
+    };
+
+    readOAuthError();
+    window.addEventListener('hashchange', readOAuthError);
+
+    let cancelled = false;
+    void authService
+      .oauthProviders()
+      .then((res) => {
+        if (!cancelled) setGoogleOAuthEnabled(Boolean(res.google));
+      })
+      .catch(() => {
+        // Keep button interactive if provider check fails; backend callback handles errors cleanly.
+      });
+
+    return () => {
+      cancelled = true;
+      window.removeEventListener('hashchange', readOAuthError);
+    };
+  }, []);
+
+  const handleGoogleSignIn = () => {
+    if (!googleOAuthEnabled || isSubmitting || isRedirectingGoogle) return;
+    setFormError(null);
+    setNotice(null);
+    setIsRedirectingGoogle(true);
+    window.location.assign(authService.getGoogleOAuthUrl());
+  };
 
   const switchMode = (next: AuthMode) => {
     setMode(next);
@@ -147,20 +189,32 @@ export const SignIn: React.FC<SignInProps> = ({ onBackToHome, onLoginSuccess }) 
             </div>
           )}
 
-          {/* SSO: not implemented yet */}
+          {/* Google OAuth 2.0 */}
           {mode === 'signin' && (
             <button
               type="button"
-              disabled
-              className="w-full flex items-center justify-center gap-3 px-4 py-3 rounded-xl border border-slate-200 bg-slate-50/60 text-slate-400 text-sm font-medium cursor-not-allowed"
+              onClick={handleGoogleSignIn}
+              disabled={!googleOAuthEnabled || isSubmitting || isRedirectingGoogle}
+              title={googleOAuthEnabled ? 'Sign in with Google' : 'Set GOOGLE_OAUTH_CLIENT_ID and GOOGLE_OAUTH_CLIENT_SECRET in backend/.env'}
+              className={
+                googleOAuthEnabled
+                  ? 'w-full flex items-center justify-center gap-3 px-4 py-3 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-sm font-medium transition-colors shadow-sm disabled:opacity-60 disabled:cursor-not-allowed'
+                  : 'w-full flex items-center justify-center gap-3 px-4 py-3 rounded-xl border border-slate-200 bg-slate-50/60 text-slate-400 text-sm font-medium cursor-not-allowed'
+              }
             >
-              <svg className="w-4 h-4 shrink-0 opacity-40" viewBox="0 0 24 24" aria-hidden="true">
+              <svg className={`w-4 h-4 shrink-0 ${googleOAuthEnabled ? '' : 'opacity-40'}`} viewBox="0 0 24 24" aria-hidden="true">
                 <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.8-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17z" />
                 <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.1-6.72-4.93H1.26v3.15C3.27 21.41 7.33 24 12 24z" />
                 <path fill="#FBBC05" d="M5.28 14.27c-.25-.72-.38-1.49-.38-2.27s.13-1.55.38-2.27V6.58H1.26C.46 8.16 0 9.98 0 12s.46 3.84 1.26 5.42l4.02-3.15z" />
                 <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.33 0 3.27 2.59 1.26 6.58l4.02 3.15c.95-2.83 3.6-4.98 6.72-4.98z" />
               </svg>
-              <span>Continue with Google - chưa hỗ trợ</span>
+              <span>
+                {isRedirectingGoogle
+                  ? 'Redirecting to Google...'
+                  : googleOAuthEnabled
+                    ? 'Continue with Google'
+                    : 'Continue with Google (not configured)'}
+              </span>
             </button>
           )}
 

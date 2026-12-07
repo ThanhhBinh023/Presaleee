@@ -1,7 +1,10 @@
 import { AuthenticationError, ConflictError, UnauthorizedError, ValidationError } from '../../domain/errors/AppError.js';
-import { AuthSessionContext, PublicAuthUser } from '../../domain/entities/AuthUser.js';
+import { AuthSessionContext, AuthUser, PublicAuthUser } from '../../domain/entities/AuthUser.js';
 import { IAuthRepository } from '../../domain/repositories/IAuthRepository.js';
+import { IUserRepository } from '../../domain/repositories/IUserRepository.js';
+import { IAuditRepository } from '../../domain/repositories/IAuditRepository.js';
 import { env } from '../../infrastructure/config/env.js';
+import { GoogleOAuthProfile } from '../services/GoogleOAuthService.js';
 import {
   EMPTY_PASSWORD_HASH,
   PASSWORD_MAX_LENGTH,
@@ -137,6 +140,130 @@ export class ResetPasswordUseCase {
     const passwordHash = await hashPassword(newPassword);
     const reset = await this.authRepository.resetPassword(hashToken(token), passwordHash);
     if (!reset) throw new ConflictError('Password reset token is invalid, expired, or already used.');
+  }
+}
+
+const FREE_EMAIL_DOMAINS = new Set([
+  'gmail.com',
+  'googlemail.com',
+  'outlook.com',
+  'hotmail.com',
+  'live.com',
+  'yahoo.com',
+  'icloud.com',
+  'proton.me',
+  'protonmail.com'
+]);
+
+function deriveOrganizationDomain(email: string): string | null {
+  const domain = email.split('@')[1]?.trim().toLowerCase() || '';
+  if (!domain || FREE_EMAIL_DOMAINS.has(domain)) return null;
+  return domain.slice(0, 100);
+}
+
+function deriveWorkspaceName(fullName: string): string {
+  const base = fullName.trim() || 'My';
+  return `${base}'s Workspace`.slice(0, 255);
+}
+
+export class GoogleOAuthLoginUseCase {
+  constructor(
+    private readonly authRepository: IAuthRepository,
+    private readonly userRepository: IUserRepository,
+    private readonly auditRepository: IAuditRepository
+  ) {}
+
+  async execute(profile: GoogleOAuthProfile, context: AuthSessionContext): Promise<AuthSessionResult> {
+    let user: AuthUser | null = await this.authRepository.findUserByOAuth('google', profile.providerUserId);
+
+    if (user) {
+      if (user.status === 'DEACTIVATED') {
+        throw new AuthenticationError('Your account has been deactivated.');
+      }
+      if (user.status === 'INVITED' || (!user.avatarUrl && profile.avatarUrl)) {
+        user = await this.authRepository.linkOAuthAccount({
+          userId: user.id,
+          provider: 'google',
+          providerUserId: profile.providerUserId,
+          email: profile.email,
+          avatarUrl: profile.avatarUrl,
+          activateIfInvited: true
+        });
+      }
+    } else {
+      const existingByEmail = await this.authRepository.findUserByEmail(profile.email);
+      if (existingByEmail) {
+        if (existingByEmail.status === 'DEACTIVATED') {
+          throw new AuthenticationError('Your account has been deactivated.');
+        }
+        user = await this.authRepository.linkOAuthAccount({
+          userId: existingByEmail.id,
+          provider: 'google',
+          providerUserId: profile.providerUserId,
+          email: profile.email,
+          avatarUrl: profile.avatarUrl,
+          activateIfInvited: true
+        });
+      } else {
+        const organizationName = deriveWorkspaceName(profile.fullName);
+        const organizationDomain = deriveOrganizationDomain(profile.email);
+        const registered = await this.userRepository.registerOrganization({
+          organizationName,
+          organizationDomain,
+          email: profile.email,
+          fullName: profile.fullName.slice(0, 255),
+          passwordHash: null
+        });
+
+        if (!registered) {
+          // Concurrent registration race: look up the newly created user by email
+          const racedUser = await this.authRepository.findUserByEmail(profile.email);
+          if (!racedUser || racedUser.status === 'DEACTIVATED') {
+            throw new AuthenticationError('Unable to complete Google sign-in.');
+          }
+          user = await this.authRepository.linkOAuthAccount({
+            userId: racedUser.id,
+            provider: 'google',
+            providerUserId: profile.providerUserId,
+            email: profile.email,
+            avatarUrl: profile.avatarUrl,
+            activateIfInvited: true
+          });
+        } else {
+          user = await this.authRepository.linkOAuthAccount({
+            userId: registered.user.id,
+            provider: 'google',
+            providerUserId: profile.providerUserId,
+            email: profile.email,
+            avatarUrl: profile.avatarUrl,
+            activateIfInvited: true
+          });
+          await this.auditRepository.record({
+            organizationId: registered.organization.id,
+            actorId: registered.user.id,
+            action: 'USER_REGISTERED',
+            entityType: 'user',
+            entityId: registered.user.id,
+            payload: { email: profile.email, organizationName, provider: 'google' }
+          });
+        }
+      }
+    }
+
+    if (user.organizationId) {
+      await this.auditRepository.record({
+        organizationId: user.organizationId,
+        actorId: user.id,
+        action: 'USER_OAUTH_LOGIN',
+        entityType: 'user',
+        entityId: user.id,
+        payload: { provider: 'google', email: profile.email }
+      });
+    }
+
+    const refreshToken = createOpaqueToken();
+    await this.authRepository.createRefreshToken(user.id, hashToken(refreshToken), refreshExpiry(), context);
+    return { user: toPublicUser(user), accessToken: issueAccessToken(user), refreshToken };
   }
 }
 

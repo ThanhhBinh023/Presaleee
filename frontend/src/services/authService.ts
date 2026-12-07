@@ -38,5 +38,10 @@ export const authService = {
     apiRequest<ForgotPasswordData>(`${AUTH_PREFIX}/forgot-password`, { method: 'POST', body: { email } }),
 
   resetPassword: (token: string, password: string) =>
-    apiRequest<MessageData>(`${AUTH_PREFIX}/reset-password`, { method: 'POST', body: { token, password } })
+    apiRequest<MessageData>(`${AUTH_PREFIX}/reset-password`, { method: 'POST', body: { token, password } }),
+
+  oauthProviders: () => apiRequest<{ google: boolean }>(`${AUTH_PREFIX}/oauth/providers`),
+
+  getGoogleOAuthUrl: () =>
+    `${(import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000').replace(/\/$/, '')}${AUTH_PREFIX}/oauth/google`
 };

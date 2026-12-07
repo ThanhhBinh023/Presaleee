@@ -5,7 +5,7 @@ export interface RegisterOrganizationInput {
   organizationDomain: string | null;
   email: string;
   fullName: string;
-  passwordHash: string;
+  passwordHash: string | null;
 }
 
 export interface ListMemberFilters {

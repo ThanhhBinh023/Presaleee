@@ -16,6 +16,7 @@ import { AuthenticatedLeadScope, LeadWriteInput } from '../../application/dtos/L
 import { LeadSource, LeadStatus } from '../../domain/entities/Lead.js';
 import { IAuditRepository } from '../../domain/repositories/IAuditRepository.js';
 import { UnauthorizedError, ValidationError, ForbiddenError, NotFoundError } from '../../domain/errors/AppError.js';
+import { requiredUuid } from '../../application/services/RequestValidation.js';
 
 function routeParam(req: Pick<Request, 'params'>, name: string): string {
   const value = req.params[name];
@@ -325,7 +326,7 @@ export class LeadIntakeController {
 
   getLeadById = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
-      const leadId = routeParam(req, 'id');
+      const leadId = requiredUuid(routeParam(req, 'id'), 'id');
       const scope = this.leadScope(req);
       const lead = await this.getLeadUseCase.execute(leadId, scope.organizationId);
 
@@ -387,7 +388,7 @@ export class LeadIntakeController {
     next: NextFunction
   ): Promise<void> => {
     try {
-      const leadId = routeParam(req, 'id');
+      const leadId = requiredUuid(routeParam(req, 'id'), 'id');
       const scope = this.leadScope(req);
 
       if (this.dbPool) {
@@ -522,7 +523,7 @@ export class LeadIntakeController {
 
   addMember = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
-      const leadId = routeParam(req, 'id');
+      const leadId = requiredUuid(routeParam(req, 'id'), 'id');
       const { organizationId, userId, claims } = this.leadScope(req);
       const { email, projectRole } = req.body ?? {};
       if (!email || !projectRole) throw new ValidationError('Email and projectRole are required.');
@@ -603,8 +604,8 @@ export class LeadIntakeController {
 
   updateMemberRole = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
-      const leadId = routeParam(req, 'id');
-      const targetUserId = routeParam(req, 'userId');
+      const leadId = requiredUuid(routeParam(req, 'id'), 'id');
+      const targetUserId = requiredUuid(routeParam(req, 'userId'), 'userId');
       const { userId, claims } = this.leadScope(req);
       const { projectRole } = req.body ?? {};
       if (!projectRole) throw new ValidationError('projectRole is required.');
@@ -660,8 +661,8 @@ export class LeadIntakeController {
 
   removeMember = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
-      const leadId = routeParam(req, 'id');
-      const targetUserId = routeParam(req, 'userId');
+      const leadId = requiredUuid(routeParam(req, 'id'), 'id');
+      const targetUserId = requiredUuid(routeParam(req, 'userId'), 'userId');
       const { userId, claims } = this.leadScope(req);
 
       if (!this.dbPool) throw new Error('Database pool not available.');
@@ -698,7 +699,7 @@ export class LeadIntakeController {
 
   deleteLead = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
-      const leadId = routeParam(req, 'id');
+      const leadId = requiredUuid(routeParam(req, 'id'), 'id');
       const scope = this.leadScope(req);
 
       // PBAC: Chỉ Trưởng dự án (PRESALE_LEAD) của dự án này mới có quyền xóa dự án. Admin không can thiệp.

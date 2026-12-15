@@ -935,9 +935,9 @@ export class PostgresSettingsRepository {
     }
     const res = await this.pool.query(
       `UPDATE users
-       SET status = $1,
-           failed_login_attempts = CASE WHEN $1 = 'ACTIVE' THEN 0 ELSE failed_login_attempts END,
-           locked_until = CASE WHEN $1 = 'ACTIVE' THEN NULL ELSE locked_until END,
+       SET status = $1::varchar,
+           failed_login_attempts = CASE WHEN $1::text = 'ACTIVE' THEN 0 ELSE failed_login_attempts END,
+           locked_until = CASE WHEN $1::text = 'ACTIVE' THEN NULL ELSE locked_until END,
            updated_at = NOW()
        WHERE id = $2;`,
       [status, targetUserId]

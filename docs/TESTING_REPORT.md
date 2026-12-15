@@ -18,7 +18,7 @@
 |---|---|---:|---:|---:|---:|---|
 | **Build, Lint & Spec** | Backend `tsc`, Frontend `vite build`, `oxlint`, OpenAPI validator | 4 | 2 | 2 | 0 | ⚠️ Cảnh báo |
 | **Unit Testing** | 8 test suites (Backend services + Frontend utils) | 19 | 19 | 0 | 0 | ✅ PASS (100%) |
-| **API Testing (Toàn dự án G1–G15)** | 15 nhóm API (Health, Auth, Users, Clients, Rate Cards, Leads, Meetings, Proposals, Portal, Knowledge, RAG, Dashboard, Audit, Settings) | 79 | 77 | 2 | 0 | ⚠️ 97.5% (2 lỗi HTTP 500) |
+| **API Testing (Toàn dự án G1–G15)** | 15 nhóm API (Health, Auth, Users, Clients, Rate Cards, Leads, Meetings, Proposals, Portal, Knowledge, RAG, Dashboard, Audit, Settings) | 79 | 79 | 0 | 0 | ✅ PASS (100% — đã sửa 2 lỗi 500) |
 | **API Testing (Bộ E2E cũ G1–G14)** | 7 file `backend/api_test/g*.e2e.mjs` chạy nguyên bản | 188 | 39 | 140 | 9 | ❌ Lệch contract RBAC |
 | **Performance Testing** | 12 kịch bản tải (tổng 3,850 requests, C=10..50) | 12 | 12 | 0 | 0 | ✅ PASS (0% lỗi) |
 | **Web Testing (E2E UI)** | 5 luồng chính trên trình duyệt sống `localhost:5173` | 5 | 5 | 0 | 0 | ✅ PASS (có 5 góp ý UI) |
@@ -57,7 +57,7 @@ Thực thi bằng `node:test` + `tsx` trên các module nghiệp vụ cốt lõi
 
 ### 4.1. Kiểm thử Toàn diện 15 Nhóm API (G1–G15) với đầy đủ vai trò RBAC/PBAC
 
-Thực thi với đúng phân quyền hiện hành (`ADMIN` hệ thống `admin@presaleee.io`, `PRESALE_LEAD` trưởng dự án, `VIEWER` chỉ đọc, và Client Portal Bearer Token): **77/79 PASS (97.5%)**, phát hiện **2 lỗi HTTP 500 thực tế**.
+Thực thi với đúng phân quyền hiện hành (`ADMIN` hệ thống `admin@presaleee.io`, `PRESALE_LEAD` trưởng dự án, `VIEWER` chỉ đọc, và Client Portal Bearer Token): ban đầu đạt **77/79 PASS (97.5%)**, phát hiện **2 lỗi HTTP 500 thực tế**; sau khi khắc phục và chạy lại toàn bộ 15 nhóm API đã đạt **79/79 PASS (100%)**.
 
 | Nhóm API | Số test | Pass | Fail | Các endpoint chính đã kiểm thử |
 |---|---:|---:|---:|---|
@@ -74,16 +74,17 @@ Thực thi với đúng phân quyền hiện hành (`ADMIN` hệ thống `admin@
 | **G13. Dashboard** | 3 | 3 | 0 | `GET /dashboard/overview`, `GET /dashboard/leads`, `GET /dashboard/activity` |
 | **G14. Audit Logs** | 2 | 2 | 0 | `GET /audit-logs` (ADMIN 200, VIEWER 403) |
 | **G15. Settings — Account** | 6 | 6 | 0 | `GET /settings/account`, `PATCH /profile`, `POST /2fa/setup → enable → disable`, `PATCH /notifications`, `POST /notifications/read`, `PATCH /integrations`, `DELETE /sessions/others` |
-| **G15. Settings — Project** | 8 | 7 | **1** | `GET /settings/projects/:id`, `PATCH /qualification`, `/ai-instructions`, `/commercial`, `/portal`, `/general`, `POST/resend/DELETE /invitations` ✅; **FAIL `G15-13b`**: `GET /settings/projects/invalid-uuid` trả **500** thay vì **400** |
-| **G15. Settings — System** | 6 | 5 | **1** | `GET /settings/system` (ADMIN 200, VIEWER 403), `PATCH /security-policy`, `PATCH /ai-config`, `GET /system/users`, `GET /system/audit-logs` ✅; **FAIL `G15-19`**: `PATCH /settings/system/users/:userId/status` trả **500** |
+| **G15. Settings — Project** | 8 | 8 | 0 | `GET /settings/projects/:id`, `PATCH /qualification`, `/ai-instructions`, `/commercial`, `/portal`, `/general`, `POST/resend/DELETE /invitations`, `G15-13b` invalid UUID → **400** (đã sửa từ 500) ✅ |
+| **G15. Settings — System** | 6 | 6 | 0 | `GET /settings/system` (ADMIN 200, VIEWER 403), `PATCH /security-policy`, `PATCH /ai-config`, `GET /system/users`, `GET /system/audit-logs`, `G15-19` `PATCH /system/users/:userId/status` + `emergency-reset` → **200** (đã sửa lỗi SQL `42P08`) ✅ |
 | **Cleanup / Delete APIs** | 1 | 1 | 0 | `DELETE` portal-material, proposal, lead, rate-card, client |
 
-#### Chi tiết 2 lỗi HTTP 500 phát hiện trong API Testing:
-1. **[HIGH] `PATCH /api/v1/settings/system/users/:userId/status` trả HTTP 500 (`42P08`)**
+#### Chi tiết 2 lỗi HTTP 500 đã phát hiện và khắc phục (Đã verify PASS 79/79):
+1. **[FIXED - HIGH] `PATCH /api/v1/settings/system/users/:userId/status` trả HTTP 500 (`42P08`)**
    - **Vị trí:** `backend/src/infrastructure/database/repositories/PostgresSettingsRepository.ts:936` (`setUserGlobalStatus`)
-   - **Nguyên nhân:** PostgreSQL báo lỗi `inconsistent types deduced for parameter $1 (text versus character varying)` do tái sử dụng tham số `$1` trong hai ngữ cảnh kiểu khác nhau mà không ép kiểu tường minh (`$1::text` hoặc `$1::varchar`).
-2. **[MEDIUM] `GET /api/v1/settings/projects/:id` (và `PATCH /api/v1/leads/:id`) trả HTTP 500 khi `:id` không phải UUID**
-   - **Nguyên nhân:** Thiếu bước kiểm tra `requiredUuid(id)` trước khi truy vấn PostgreSQL, khiến driver ném lỗi `22P02 (invalid input syntax for type uuid)` và rơi vào error handler 500 thay vì trả 400 Bad Request.
+   - **Khắc phục:** Ép kiểu tường minh `$1::varchar` và `$1::text` trong câu SQL `UPDATE users` để loại bỏ xung đột suy diễn kiểu tham số PostgreSQL.
+2. **[FIXED - MEDIUM] `GET /api/v1/settings/projects/:id` & `PATCH /api/v1/leads/:id` trả HTTP 500 khi `:id` không phải UUID**
+   - **Vị trí:** `SettingsController.ts` và `LeadIntakeController.ts`
+   - **Khắc phục:** Bổ sung `requiredUuid(...)` cho các tham số định danh (`id`, `userId`, `sessionId`, `invitationId`, `targetUserId`) trước khi truy vấn DB, đảm bảo trả đúng `400 Bad Request`.
 
 ### 4.2. Kết quả chạy bộ E2E cũ (`backend/api_test/g1..g14`)
 

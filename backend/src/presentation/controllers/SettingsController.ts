@@ -14,6 +14,7 @@ import { hashPassword, validatePasswordStrength, verifyPassword } from '../../ap
 import { hashToken } from '../../application/services/AuthTokenService.js';
 import { buildOtpAuthUri, generateTotpSecret, verifyTotpCode } from '../../application/services/TotpService.js';
 import { ForbiddenError, UnauthorizedError, ValidationError } from '../../domain/errors/AppError.js';
+import { requiredUuid } from '../../application/services/RequestValidation.js';
 import { env } from '../../infrastructure/config/env.js';
 
 function routeParam(req: Request, name: string): string {
@@ -152,7 +153,7 @@ export class SettingsController {
   revokeSingleSession = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       if (!req.auth?.sub) throw new UnauthorizedError();
-      const sessionId = routeParam(req, 'sessionId');
+      const sessionId = requiredUuid(routeParam(req, 'sessionId'), 'sessionId');
       const revoked = await this.settingsRepo.revokeSessionById(req.auth.sub, sessionId);
       res.status(200).json({ success: true, data: { revoked } });
     } catch (error) { next(error); }
@@ -253,7 +254,7 @@ export class SettingsController {
   acceptInvitation = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       if (!req.auth?.sub) throw new UnauthorizedError();
-      const invitationId = routeParam(req, 'invitationId');
+      const invitationId = requiredUuid(routeParam(req, 'invitationId'), 'invitationId');
       const result = await this.settingsRepo.acceptProjectInvitation(invitationId, req.auth.sub, req.auth.email);
       res.status(200).json({ success: true, data: result });
     } catch (error) { next(error); }
@@ -267,6 +268,7 @@ export class SettingsController {
     if (!req.auth?.sub || !req.auth.organizationId) {
       throw new ForbiddenError('Authentication and organization context required.');
     }
+    requiredUuid(leadId, 'id');
     const projectRole = await this.settingsRepo.resolveCallerProjectRole(leadId, req.auth.sub);
     if (!projectRole) {
       if (req.auth.role === 'ADMIN') {
@@ -508,7 +510,7 @@ export class SettingsController {
   resendInvitation = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const leadId = routeParam(req, 'id');
-      const invitationId = routeParam(req, 'invitationId');
+      const invitationId = requiredUuid(routeParam(req, 'invitationId'), 'invitationId');
       const scope = await this.requireProjectAccess(req, leadId);
       if (scope.permissions.members !== 'F') throw new ForbiddenError('Chỉ Presale Lead mới có quyền gửi lại lời mời.');
       const updated = await this.settingsRepo.resendProjectInvitation(leadId, invitationId);
@@ -519,7 +521,7 @@ export class SettingsController {
   revokeInvitation = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const leadId = routeParam(req, 'id');
-      const invitationId = routeParam(req, 'invitationId');
+      const invitationId = requiredUuid(routeParam(req, 'invitationId'), 'invitationId');
       const scope = await this.requireProjectAccess(req, leadId);
       if (scope.permissions.members !== 'F') throw new ForbiddenError('Chỉ Presale Lead mới có quyền thu hồi lời mời.');
       await this.settingsRepo.revokeProjectInvitation(leadId, invitationId);
@@ -534,8 +536,7 @@ export class SettingsController {
       if (scope.permissions.members !== 'F') {
         throw new ForbiddenError('Chỉ Presale Lead hiện tại mới có quyền chuyển giao quyền Trưởng dự án.');
       }
-      const targetUserId = typeof req.body?.targetUserId === 'string' ? req.body.targetUserId : '';
-      if (!targetUserId) throw new ValidationError('Vui lòng chọn thành viên nhận bàn giao quyền Lead.');
+      const targetUserId = requiredUuid(req.body?.targetUserId, 'targetUserId');
       await this.settingsRepo.transferLeadOwnership(leadId, scope.organizationId, scope.userId, targetUserId);
       await this.auditRepo.record({
         organizationId: scope.organizationId,
@@ -649,7 +650,7 @@ export class SettingsController {
   updateGlobalUserStatus = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const admin = requireAdmin(req);
-      const targetUserId = routeParam(req, 'userId');
+      const targetUserId = requiredUuid(routeParam(req, 'userId'), 'userId');
       const status = req.body?.status;
       if (status !== 'ACTIVE' && status !== 'DEACTIVATED') {
         throw new ValidationError('Trạng thái người dùng chỉ chấp nhận ACTIVE hoặc DEACTIVATED.');
@@ -671,7 +672,7 @@ export class SettingsController {
   emergencyResetUserPassword = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const admin = requireAdmin(req);
-      const targetUserId = routeParam(req, 'userId');
+      const targetUserId = requiredUuid(routeParam(req, 'userId'), 'userId');
       const result = await this.settingsRepo.createEmergencyPasswordReset(
         targetUserId,
         env.frontendUrl,

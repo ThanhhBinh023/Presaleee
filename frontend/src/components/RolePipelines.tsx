@@ -350,7 +350,7 @@ export const RolePipelines: React.FC<RolePipelinesProps> = ({
       const updatedProp = await updateProposalLifecycle(proposal.id, 'SENT_TO_CLIENT');
       setProposal(updatedProp);
 
-      const portalUrl = `${window.location.origin}/#client-portal?token=${session.accessToken}&session=${session.id}`;
+      const portalUrl = `${window.location.origin}/#client-portal?proposalId=${encodeURIComponent(session.proposalId)}&token=${encodeURIComponent(session.accessToken)}`;
       setCreatedPortalLink(portalUrl);
       toast.success('Đã cấp phép và phát hành Client Portal chính thức cho khách hàng!', 'Phát hành Portal');
       const detailSession: PortalSessionDetail = {

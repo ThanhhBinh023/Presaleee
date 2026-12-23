@@ -43,6 +43,7 @@ export class FastAPILMGateway implements ILLMGateway {
     // 1. Try local FastAPI AI service first (with generous 60s timeout)
     const fastApiStart = Date.now();
     try {
+      const internalApiKey = process.env.AI_INTERNAL_API_KEY?.trim();
       const response = await axios.post(
         `${this.baseUrl}/api/v1/generate`,
         {
@@ -51,7 +52,10 @@ export class FastAPILMGateway implements ILLMGateway {
           temperature: options.temperature ?? 0.2,
           max_tokens: options.maxTokens ?? 2000
         },
-        { timeout: 60000 }
+        {
+          timeout: 60000,
+          headers: internalApiKey ? { 'X-Internal-API-Key': internalApiKey } : undefined
+        }
       );
 
       const duration = Date.now() - fastApiStart;
@@ -72,19 +76,23 @@ export class FastAPILMGateway implements ILLMGateway {
 
         for (const model of GEMINI_CANDIDATE_MODELS) {
           const modelStart = Date.now();
+          let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
           try {
-            const timeoutPromise = new Promise<never>((_, reject) =>
-              setTimeout(() => reject(new Error(`Timeout on model ${model} after 45000ms`)), 45000)
-            );
+            const timeoutPromise = new Promise<never>((_, reject) => {
+              timeoutHandle = setTimeout(() => reject(new Error(`Timeout on model ${model} after 45000ms`)), 45000);
+            });
 
             const generatePromise = client.models.generateContent({
               model,
-              contents: `${systemInstruction}\n\n${options.prompt}`,
+              contents: options.prompt,
               config: {
+                systemInstruction,
                 temperature: options.temperature ?? 0.2,
                 maxOutputTokens: options.maxTokens ?? 2000
               }
             });
+            // Prevent unhandled rejection if timeoutPromise settles first
+            generatePromise.catch(() => {});
 
             const response = await Promise.race([generatePromise, timeoutPromise]);
             const duration = Date.now() - modelStart;
@@ -97,6 +105,8 @@ export class FastAPILMGateway implements ILLMGateway {
             const duration = Date.now() - modelStart;
             console.warn(`[FastAPILMGateway] Direct Gemini model ${model} failed after ${duration}ms: ${modelErr?.message || modelErr}. Trying next...`);
             continue;
+          } finally {
+            if (timeoutHandle) clearTimeout(timeoutHandle);
           }
         }
       } catch (geminiErr: any) {
@@ -491,35 +501,33 @@ export class FastAPILMGateway implements ILLMGateway {
     }
 
     return JSON.stringify({
-      clean_notes: `### Tóm tắt Cuộc họp Discovery\n\n- **Tổng quan phiên làm việc**: Các bên đã thảo luận và làm rõ các yêu cầu then chốt dựa trên nội dung trao đổi trực tiếp.\n- **Trọng tâm kỹ thuật**: Đánh giá tính khả thi giải pháp, ma trận tích hợp và các điều kiện tiên quyết.\n- **Kế hoạch tiếp theo**: Đội ngũ Presale hoàn thiện tài liệu đề xuất giải pháp kỹ thuật và cập nhật vào hồ sơ Proposal.`,
-      key_discussion_points: discussionPoints,
-      clarified_requirements: clarifiedReqs.slice(0, 5),
-      action_items: actionItems.slice(0, 4),
-      suggested_followup_questions: [
+      summary: 'Các bên đã thảo luận và làm rõ các yêu cầu nghiệp vụ, phạm vi kỹ thuật và định hướng triển khai giải pháp dựa trên nội dung cuộc họp Discovery.',
+      technicalSummary: 'Đánh giá tính khả thi giải pháp, ma trận tích hợp hệ thống, yêu cầu bảo mật/hiệu năng và các điều kiện tiên quyết để hoàn thiện tài liệu Proposal kỹ thuật.',
+      decisions: discussionPoints,
+      actionItems: actionItems.slice(0, 4).map(item => ({
+        owner: item.assignee || 'Presale Team',
+        task: item.task,
+        dueDate: item.deadline || 'TBD'
+      })),
+      openQuestions: [
         'Quy mô lượng người dùng đồng thời cao điểm (peak concurrent users) dự kiến là bao nhiêu?',
         'Khách hàng có yêu cầu đặc thù về hạ tầng lưu trữ (On-Premise, Private Cloud hay Public Cloud)?',
         'Các tiêu chuẩn bảo mật, phân quyền và mã hóa dữ liệu bắt buộc cần tuân thủ là gì?',
         'Tiến độ mục tiêu cho giai đoạn Pilot (thử nghiệm) và Go-Live chính thức là khi nào?'
       ],
-      discussion_topics: [
-        'Phân tích chi tiết quy trình nghiệp vụ và luồng xử lý dữ liệu',
-        'Đặc tả giao thức tích hợp API và cơ chế đồng bộ dữ liệu',
-        'Phương án bảo mật, phân quyền người dùng và kiểm toán bảo mật',
-        'Lộ trình triển khai, kế hoạch kiểm thử UAT và bảo hành hỗ trợ'
-      ],
-      gap_analysis: {
-        missing_parameters: [
+      gapAnalysis: {
+        risks: [
+          'Chưa có số liệu ước tính tải và lưu lượng giao dịch tối đa để thiết kế kiến trúc chịu tải',
+          'Điểm phụ thuộc vào tài liệu đặc tả API từ các hệ thống hiện hữu của khách hàng'
+        ],
+        missingInformation: [
           'Số liệu ước tính tải và lưu lượng giao dịch tối đa',
           'Tài liệu đặc tả API chi tiết từ các hệ thống hiện hữu',
           'Kế hoạch chuyển đổi và import dữ liệu lịch sử'
         ],
-        proactive_questions: [
+        followUpQuestions: [
           'Phía đối tác có sẵn môi trường thử nghiệm (Sandbox / Staging) để Presale tiến hành PoC không?',
           'Đã có quy chuẩn thiết kế giao diện (UI/UX Design System) sẵn có hay cần xây dựng mới?'
-        ],
-        presale_recommendations: [
-          'Cập nhật các yêu cầu đã thống nhất vào Sheet 2 (Scope of Work) và Sheet 5 (Technical Architecture)',
-          'Chuẩn bị phương án quản trị rủi ro RAID cho các điểm phụ thuộc API ngoài'
         ]
       }
     }, null, 2);

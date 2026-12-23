@@ -380,8 +380,13 @@ export class ProposalController {
 
   delete = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
-      const { organizationId } = authContext(req);
-      await this.deleteUseCase.execute(getParam(req.params.id), organizationId);
+      const { organizationId, userId, role } = authContext(req);
+      const proposalId = getParam(req.params.id);
+      const effectiveRole = await this.resolveEffectiveRole(proposalId, userId, role, organizationId);
+      if (effectiveRole !== 'PRESALE_LEAD' && effectiveRole !== 'ADMIN') {
+        throw new ForbiddenError('Chỉ Trưởng dự án (PRESALE_LEAD) hoặc Quản trị viên (ADMIN) mới có quyền xóa Proposal.');
+      }
+      await this.deleteUseCase.execute(proposalId, organizationId);
       res.status(204).end();
     } catch (error) { next(error); }
   };
@@ -417,13 +422,16 @@ export class ProposalController {
     try {
       const { organizationId, userId, role } = authContext(req);
       const proposalId = getParam(req.params.id);
+      // Verify proposal exists and belongs to the caller's organization before invoking LLM
+      await this.getByIdUseCase.execute(proposalId, organizationId);
       const effectiveRole = await this.resolveEffectiveRole(proposalId, userId, role, organizationId);
       if (effectiveRole === 'SALES_REP') {
         throw new ForbiddenError('Đại diện kinh doanh (SALES_REP) chỉ có quyền xem đề xuất (Proposal), không có quyền sử dụng AI chỉnh sửa Proposal.');
       }
       const { prompt, selectedText, sheetName, currentSheetData } = req.body || {};
+      const safeSelectedText = typeof selectedText === 'string' ? selectedText : '';
 
-      if (!prompt && !selectedText) {
+      if (!prompt && !safeSelectedText) {
         throw new ValidationError('Cần cung cấp nội dung yêu cầu hoặc đoạn văn bản bôi đen.');
       }
 

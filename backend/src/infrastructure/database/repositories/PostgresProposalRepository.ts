@@ -320,7 +320,7 @@ export class PostgresProposalRepository implements IProposalRepository {
     try {
       await client.query('BEGIN');
       const owned = await client.query(
-        "SELECT 1 FROM proposals WHERE id = $1 AND organization_id = $2 AND status = 'DRAFT' FOR UPDATE;",
+        'SELECT 1 FROM proposals WHERE id = $1 AND organization_id = $2 FOR UPDATE;',
         [proposalId, organizationId]
       );
       if (!owned.rows[0]) { await client.query('ROLLBACK'); return null; }

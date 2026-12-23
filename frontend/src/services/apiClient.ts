@@ -147,7 +147,7 @@ function filenameFromDisposition(header: string | null, fallback: string): strin
 export async function apiFetchBlob(
   path: string,
   timeoutMs = 30_000,
-  extra: { bearerToken?: string } = {}
+  extra: { bearerToken?: string; retryOn401?: boolean } = {}
 ): Promise<Blob> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -168,6 +168,13 @@ export async function apiFetchBlob(
   }
   clearTimeout(timer);
 
+  if (response.status === 401 && !extra.bearerToken && extra.retryOn401 !== false) {
+    const refreshed = await trySilentRefresh();
+    if (refreshed) {
+      return apiFetchBlob(path, timeoutMs, { ...extra, retryOn401: false });
+    }
+  }
+
   if (!response.ok) {
     const text = await response.text();
     let message = `Failed with status ${response.status}`;
@@ -187,7 +194,7 @@ export async function apiDownload(
   path: string,
   fallbackName: string,
   timeoutMs = 30_000,
-  extra: { bearerToken?: string } = {}
+  extra: { bearerToken?: string; retryOn401?: boolean } = {}
 ): Promise<void> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -207,6 +214,13 @@ export async function apiDownload(
     throw new ApiError(0, `Cannot reach the API at ${API_BASE_URL}.`);
   }
   clearTimeout(timer);
+
+  if (response.status === 401 && !extra.bearerToken && extra.retryOn401 !== false) {
+    const refreshed = await trySilentRefresh();
+    if (refreshed) {
+      return apiDownload(path, fallbackName, timeoutMs, { ...extra, retryOn401: false });
+    }
+  }
 
   if (!response.ok) {
     const text = await response.text();

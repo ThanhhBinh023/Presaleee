@@ -48,7 +48,7 @@ export class UpdateProposalSheetUseCase {
     const sheetDefinition = STANDARD_PROPOSAL_SHEETS.find(sheet => sheet.name === dto.sheetName.trim());
     if (!sheetDefinition) throw new ValidationError('Unknown proposal sheet name.');
     const updatedSheet = await this.proposalRepo.updateSheet(
-      proposalId,
+      proposal.id,
       dto.organizationId,
       dto.sheetName.trim(),
       sheetDefinition.order,

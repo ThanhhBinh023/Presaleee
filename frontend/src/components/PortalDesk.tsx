@@ -44,7 +44,7 @@ export const PortalDesk: React.FC<PortalDeskProps> = ({ onBackToOverview, onLogo
   });
 
   const [selected, setSelected] = useState<ProposalRecord | null>(null);
-  const canManage = user?.role === 'ADMIN' || user?.role === 'PRESALE_LEAD' || Boolean(selected);
+  const canManage = user?.role === 'ADMIN' || user?.role === 'PRESALE_LEAD';
   const [sessions, setSessions] = useState<PortalSessionDetail[]>([]);
   const [materials, setMaterials] = useState<PortalMaterialDetail[]>([]);
   const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);

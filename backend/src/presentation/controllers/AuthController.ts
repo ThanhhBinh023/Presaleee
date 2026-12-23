@@ -91,11 +91,14 @@ export class AuthController {
 
   devLogin = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
-      if (env.nodeEnv === 'production') {
-        throw new ForbiddenError('Dev login is disabled in production.');
+      if (env.nodeEnv !== 'development') {
+        throw new ForbiddenError('Dev login is only enabled in development mode.');
       }
       validateCsrfOrigin(req);
-      const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : 'ntbinh1@gmail.com';
+      const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+      if (!email) {
+        throw new ValidationError('Email is required for dev login.');
+      }
       if (!this.authRepository) {
         throw new AppError('Dev login not configured.', 500);
       }
@@ -190,9 +193,21 @@ export class AuthController {
 
   getGoogleAuthUrl = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
-      const redirectTo = typeof req.query.redirectTo === 'string' && req.query.redirectTo.trim()
+      const requestedRedirect = typeof req.query.redirectTo === 'string' && req.query.redirectTo.trim()
         ? req.query.redirectTo.trim()
         : env.frontendUrl;
+      let redirectTo = env.frontendUrl;
+      try {
+        const allowedOrigin = new URL(env.frontendUrl).origin;
+        const parsed = new URL(requestedRedirect);
+        if (parsed.origin !== allowedOrigin) {
+          throw new ValidationError('Invalid redirectTo origin.');
+        }
+        redirectTo = parsed.toString();
+      } catch (err) {
+        if (err instanceof ValidationError) throw err;
+        throw new ValidationError('Invalid redirectTo URL.');
+      }
       if (!env.supabaseUrl) {
         throw new AppError('Chưa cấu hình SUPABASE_URL cho đăng nhập Gmail.', 503);
       }
@@ -237,18 +252,12 @@ export class AuthController {
           email.split('@')[0];
         const avatarUrl = supaUser?.user_metadata?.avatar_url || supaUser?.user_metadata?.picture || null;
 
-        // Provision user inside default/first organization or create personal org
-        const orgRes = await this.dbPool.query<{ id: string }>(
-          `SELECT id FROM organizations ORDER BY created_at ASC LIMIT 1;`
+        // Provision new Google user in an isolated personal organization (never attach to an existing tenant)
+        const newOrg = await this.dbPool.query<{ id: string }>(
+          `INSERT INTO organizations (name, domain, plan) VALUES ($1, $2, 'FREE') RETURNING id;`,
+          [`${fullName}'s Workspace (${email})`, email.split('@')[1] || null]
         );
-        let orgId = orgRes.rows[0]?.id;
-        if (!orgId) {
-          const newOrg = await this.dbPool.query<{ id: string }>(
-            `INSERT INTO organizations (name, domain, plan) VALUES ($1, $2, 'FREE') RETURNING id;`,
-            [`${fullName}'s Workspace`, email.split('@')[1] || null]
-          );
-          orgId = newOrg.rows[0].id;
-        }
+        const orgId = newOrg.rows[0].id;
         await this.dbPool.query(
           `INSERT INTO users (supabase_auth_id, organization_id, email, full_name, avatar_url, role, status)
            VALUES ($1, $2, $3, $4, $5, 'VIEWER', 'ACTIVE')
@@ -260,6 +269,17 @@ export class AuthController {
 
       if (!user || user.status !== 'ACTIVE') {
         throw new UnauthorizedError('Tài khoản Gmail này chưa được kích hoạt hoặc đã bị khóa.');
+      }
+
+      // Enforce 2FA if enabled on this account (prevent OAuth 2FA bypass)
+      if (this.dbPool) {
+        const tfaRes = await this.dbPool.query<{ two_factor_enabled: boolean }>(
+          `SELECT two_factor_enabled FROM users WHERE id = $1 LIMIT 1;`,
+          [user.id]
+        );
+        if (tfaRes.rows[0]?.two_factor_enabled) {
+          throw new UnauthorizedError('Tài khoản này đã bật xác thực 2 bước (2FA). Vui lòng đăng nhập bằng email/mật khẩu và mã OTP.');
+        }
       }
 
       const refreshToken = createOpaqueToken();

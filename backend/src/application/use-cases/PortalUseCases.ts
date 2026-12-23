@@ -291,8 +291,8 @@ export class ExportPortalProposalPdfUseCase {
     private readonly getSharedProposal: GetPortalProposalUseCase,
     private readonly auditRepository: IAuditRepository
   ) {}
-  async execute(proposalId: string, session: PortalSession) {
-    await this.getSharedProposal.execute(proposalId, session.organizationId);
+  async execute(proposalId: string, session: PortalSession, passcode?: string) {
+    await this.getSharedProposal.execute(proposalId, session.organizationId, passcode);
     const result = await this.exportPdf.execute(proposalId, session.organizationId, projectProposalForClient);
     await this.auditRepository.record({
       organizationId: session.organizationId,

@@ -32,7 +32,7 @@ export class MeetingController {
     private readonly dbPool?: Pool
   ) {}
 
-  private async verifyWriteAccess(leadId: string, userId: string, baseRole?: string): Promise<void> {
+  private async verifyWriteAccess(leadId: string, userId: string, organizationId: string, _baseRole?: string): Promise<void> {
     if (!this.dbPool) return;
     try {
       const memRes = await this.dbPool.query(`
@@ -42,13 +42,13 @@ export class MeetingController {
 
       if (!projectRole) {
         const leadRes = await this.dbPool.query(`
-          SELECT created_by, assigned_to, status FROM leads WHERE id = $1;
-        `, [leadId]);
+          SELECT created_by, assigned_to, status FROM leads WHERE id = $1 AND organization_id = $2;
+        `, [leadId, organizationId]);
         const leadRow = leadRes.rows[0];
         if (leadRow?.created_by === userId || leadRow?.assigned_to === userId) {
           projectRole = 'PRESALE_LEAD';
         } else {
-          projectRole = baseRole || 'VIEWER';
+          projectRole = 'VIEWER';
         }
       }
 
@@ -64,9 +64,9 @@ export class MeetingController {
         SELECT l.status as lead_status, p.status as proposal_status
         FROM leads l
         LEFT JOIN proposals p ON p.lead_id = l.id
-        WHERE l.id = $1
+        WHERE l.id = $1 AND l.organization_id = $2
         LIMIT 1;
-      `, [leadId]);
+      `, [leadId, organizationId]);
       const leadStatus = statusRes.rows[0]?.lead_status;
       const propStatus = statusRes.rows[0]?.proposal_status;
 
@@ -76,6 +76,15 @@ export class MeetingController {
     } catch (err: any) {
       if (err instanceof ForbiddenError) throw err;
       console.error('[MeetingController.verifyWriteAccess] Error checking PBAC:', err);
+      throw err;
+    }
+  }
+
+  public async verifyWriteAccessForMeeting(req: Request, meetingId: string): Promise<void> {
+    const { organizationId, userId, role } = context(req);
+    const leadId = await this.resolveLeadIdFromMeeting(meetingId);
+    if (leadId) {
+      await this.verifyWriteAccess(leadId, userId, organizationId, role);
     }
   }
 
@@ -101,7 +110,7 @@ export class MeetingController {
     try {
       const { organizationId, userId, role } = context(req);
       const leadId = routeParam(req, 'leadId');
-      await this.verifyWriteAccess(leadId, userId, role);
+      await this.verifyWriteAccess(leadId, userId, organizationId, role);
 
       const meeting = await this.createUseCase.execute({
         leadId, organizationId, userId,
@@ -124,7 +133,7 @@ export class MeetingController {
       const { organizationId, userId, role } = context(req);
       const meetingId = routeParam(req, 'meetingId');
       const leadId = await this.resolveLeadIdFromMeeting(meetingId);
-      if (leadId) await this.verifyWriteAccess(leadId, userId, role);
+      if (leadId) await this.verifyWriteAccess(leadId, userId, organizationId, role);
 
       const input = body(req);
       const meeting = await this.transcriptUseCase.execute(meetingId, organizationId, input.transcript ?? input.content, input.append);
@@ -137,7 +146,7 @@ export class MeetingController {
       const { organizationId, userId, role } = context(req);
       const meetingId = routeParam(req, 'meetingId');
       const leadId = await this.resolveLeadIdFromMeeting(meetingId);
-      if (leadId) await this.verifyWriteAccess(leadId, userId, role);
+      if (leadId) await this.verifyWriteAccess(leadId, userId, organizationId, role);
 
       const meeting = await this.analyzeUseCase.execute(meetingId, organizationId);
       res.status(200).json({ success: true, data: meeting });
@@ -149,7 +158,7 @@ export class MeetingController {
       const { organizationId, userId, role } = context(req);
       const meetingId = routeParam(req, 'meetingId');
       const leadId = await this.resolveLeadIdFromMeeting(meetingId);
-      if (leadId) await this.verifyWriteAccess(leadId, userId, role);
+      if (leadId) await this.verifyWriteAccess(leadId, userId, organizationId, role);
 
       const input = body(req);
       const meeting = await this.updateStatusUseCase.execute(meetingId, organizationId, input.status);

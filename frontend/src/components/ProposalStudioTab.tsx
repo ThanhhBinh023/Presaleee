@@ -131,7 +131,7 @@ export const ProposalStudioTab: React.FC<ProposalStudioTabProps> = ({
       return;
     }
     loadProposal(leadId);
-  }, [leadId, activeProject]);
+  }, [leadId]);
 
   async function loadProposal(id: string) {
     try {
@@ -358,7 +358,6 @@ ${uiBrief.interaction_flow}
         setJsonText(newJson);
         try {
           const parsed = JSON.parse(newJson);
-          currentSheet.sheetData = parsed;
           await handleSaveCurrentSheet(parsed);
         } catch {
           // ignore
@@ -391,7 +390,6 @@ ${uiBrief.interaction_flow}
     modified = removeSubstring(data);
 
     if (modified) {
-      currentSheet.sheetData = data;
       setJsonText(JSON.stringify(data, null, 2));
       await handleSaveCurrentSheet(data);
       toast.success(`Đã xóa đoạn nội dung không cần thiết khỏi Sheet '${activeSheetName}'!`, 'Xóa Nội Dung Thừa');
@@ -470,7 +468,6 @@ ${uiBrief.interaction_flow}
         setJsonText(newJson);
         try {
           const parsed = JSON.parse(newJson);
-          currentSheet.sheetData = parsed;
           await handleSaveCurrentSheet(parsed);
           setSelectedText('');
           toast.success(`Đã áp dụng đề xuất của AI vào JSON Sheet '${activeSheetName}'!`, 'Áp Dụng Thành Công');
@@ -520,7 +517,6 @@ ${uiBrief.interaction_flow}
       }
     }
 
-    currentSheet.sheetData = data;
     setJsonText(JSON.stringify(data, null, 2));
     await handleSaveCurrentSheet(data);
     setSelectedText('');

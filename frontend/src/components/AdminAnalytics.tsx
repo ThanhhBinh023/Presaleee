@@ -328,7 +328,9 @@ export const AdminAnalytics: React.FC<AdminAnalyticsProps> = ({
                 <div>
                   <div className="text-[10px] font-mono font-bold text-purple-600 uppercase">TĂNG TRƯỞNG</div>
                   <div className="text-xl font-bold font-mono text-emerald-600 flex items-center">
-                    +{intakeData?.growthPercentage ?? 12.5}%
+                    {intakeData?.growthPercentage !== undefined && intakeData?.growthPercentage !== null
+                      ? `${intakeData.growthPercentage >= 0 ? '+' : ''}${intakeData.growthPercentage}%`
+                      : '0%'}
                   </div>
                 </div>
               </div>

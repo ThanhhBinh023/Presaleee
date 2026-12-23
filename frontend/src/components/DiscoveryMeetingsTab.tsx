@@ -691,7 +691,7 @@ export const DiscoveryMeetingsTab: React.FC<DiscoveryMeetingsTabProps> = ({
 
                   {selectedMeeting.status === 'INSPECTED' && (
                     <button
-                      onClick={() => handleLifecycleChange('REOPENED')}
+                      onClick={() => handleLifecycleChange('OPEN')}
                       disabled={isTransitioning || !canModifyMeeting}
                       title={!canModifyMeeting ? 'Chỉ Presale Lead / Presale Consultant mới có quyền khóa/mở meeting' : undefined}
                       className="px-3.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 font-mono text-slate-700 flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"

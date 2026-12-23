@@ -116,39 +116,39 @@ export class LoginUseCase {
       throw new AuthenticationError(GENERIC_LOGIN_ERROR);
     }
 
-    // Reset failed attempts & check 2FA
+    // Check 2FA before resetting failed login attempts (fail closed on DB errors)
     let sessionTimeoutMinutes = 1440;
     if (this.dbPool) {
-      try {
-        await this.dbPool.query(`UPDATE users SET failed_login_attempts = 0, locked_until = NULL WHERE id = $1;`, [user.id]);
-        const [secRes, policyRes] = await Promise.all([
-          this.dbPool.query<{ two_factor_enabled: boolean; two_factor_secret: string | null }>(
-            `SELECT two_factor_enabled, two_factor_secret FROM users WHERE id = $1 LIMIT 1;`,
-            [user.id]
-          ),
-          this.dbPool.query<{ value: any }>(`SELECT value FROM system_settings WHERE key = 'security_policy' LIMIT 1;`)
-        ]);
-        const policyVal = policyRes.rows[0]?.value;
-        if (policyVal?.sessionTimeoutMinutes) {
-          sessionTimeoutMinutes = Number(policyVal.sessionTimeoutMinutes);
-        }
-        const twoFactor = secRes.rows[0];
-        if (twoFactor?.two_factor_enabled && twoFactor.two_factor_secret) {
-          if (typeof totpCode !== 'string' || !totpCode.trim()) {
-            return {
-              user: toPublicUser(user),
-              accessToken: '',
-              refreshToken: '',
-              requires2FA: true
-            };
-          }
-          if (!verifyTotpCode(twoFactor.two_factor_secret, totpCode.trim())) {
-            throw new AuthenticationError('Mã xác thực 2FA (6 chữ số) không chính xác hoặc đã hết hạn.');
-          }
-        }
-      } catch (err) {
-        if (err instanceof AppError) throw err;
+      const [secRes, policyRes] = await Promise.all([
+        this.dbPool.query<{ two_factor_enabled: boolean; two_factor_secret: string | null }>(
+          `SELECT two_factor_enabled, two_factor_secret FROM users WHERE id = $1 LIMIT 1;`,
+          [user.id]
+        ),
+        this.dbPool.query<{ value: any }>(`SELECT value FROM system_settings WHERE key = 'security_policy' LIMIT 1;`)
+      ]);
+      const policyVal = policyRes.rows[0]?.value;
+      if (policyVal?.sessionTimeoutMinutes) {
+        sessionTimeoutMinutes = Number(policyVal.sessionTimeoutMinutes);
       }
+      const twoFactor = secRes.rows[0];
+      if (twoFactor?.two_factor_enabled && twoFactor.two_factor_secret) {
+        if (typeof totpCode !== 'string' || !totpCode.trim()) {
+          return {
+            user: toPublicUser(user),
+            accessToken: '',
+            refreshToken: '',
+            requires2FA: true
+          };
+        }
+        if (!verifyTotpCode(twoFactor.two_factor_secret, totpCode.trim())) {
+          await this.dbPool.query(
+            `UPDATE users SET failed_login_attempts = COALESCE(failed_login_attempts, 0) + 1 WHERE id = $1;`,
+            [user.id]
+          ).catch(() => {});
+          throw new AuthenticationError('Mã xác thực 2FA (6 chữ số) không chính xác hoặc đã hết hạn.');
+        }
+      }
+      await this.dbPool.query(`UPDATE users SET failed_login_attempts = 0, locked_until = NULL WHERE id = $1;`, [user.id]);
     }
 
     const refreshToken = createOpaqueToken();

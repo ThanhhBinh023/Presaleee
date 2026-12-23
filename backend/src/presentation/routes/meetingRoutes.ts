@@ -24,8 +24,9 @@ export function createMeetingRouter(controller: MeetingController): Router {
 
   // Alias POST /:meetingId/inspect (used by DiscoveryMeetingsTab)
   router.post('/:meetingId/inspect', async (req, res, next) => {
-    if (req.body?.rawTranscript) {
-      try {
+    try {
+      if (req.body?.rawTranscript) {
+        await (controller as any).verifyWriteAccessForMeeting(req, req.params.meetingId);
         const { organizationId } = (req as any).auth || {};
         await (controller as any).transcriptUseCase.execute(
           req.params.meetingId,
@@ -33,11 +34,11 @@ export function createMeetingRouter(controller: MeetingController): Router {
           req.body.rawTranscript,
           false
         );
-      } catch {
-        // continue to analyze
       }
+      return controller.analyze(req, res, next);
+    } catch (error) {
+      next(error);
     }
-    return controller.analyze(req, res, next);
   });
 
   // Alias PATCH /:meetingId/lifecycle and PUT /:meetingId

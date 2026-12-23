@@ -140,7 +140,7 @@ export class LeadIntakeController {
   ): Promise<void> => {
     try {
       const scope = this.leadScope(req);
-      const leadId = req.params.id;
+      const leadId = requiredUuid(routeParam(req, 'id'), 'id');
       if (this.dbPool) {
         const checkRes = await this.dbPool.query(`
           SELECT project_role FROM project_memberships WHERE project_id = $1 AND user_id = $2;
@@ -148,23 +148,23 @@ export class LeadIntakeController {
         let projectRole = checkRes.rows[0]?.project_role;
         if (!projectRole) {
           const leadCheck = await this.dbPool.query(`
-            SELECT created_by, assigned_to FROM leads WHERE id = $1;
-          `, [leadId]);
+            SELECT created_by, assigned_to FROM leads WHERE id = $1 AND organization_id = $2;
+          `, [leadId, scope.organizationId]);
           const leadRow = leadCheck.rows[0];
           if (leadRow?.created_by === scope.userId || leadRow?.assigned_to === scope.userId) {
             projectRole = 'PRESALE_LEAD';
           } else {
-            projectRole = scope.claims?.role || 'VIEWER';
+            projectRole = 'VIEWER';
           }
         }
         if (projectRole === 'PRESALE_CONSULTANT') {
           throw new ForbiddenError('Chuyên viên tư vấn (PRESALE_CONSULTANT) không có quyền chạy thẩm định BANT. Chức năng này thuộc về SALES_REP hoặc PRESALE_LEAD.');
         }
         if (projectRole === 'VIEWER') {
-          throw new ForbiddenError('Tài khoản Quan sát viên (VIEWER) không có quyền chạy thẩm định BANT.');
+          throw new ForbiddenError('Tài khoản Quan sát viên (VIEWER) hoặc không phải thành viên dự án không có quyền chạy thẩm định BANT.');
         }
       }
-      const result = await this.qualifyLeadUseCase.execute(req.params.id, scope);
+      const result = await this.qualifyLeadUseCase.execute(leadId, scope);
       res.status(200).json({ success: true, data: result });
     } catch (error) {
       console.error('[LeadIntakeController.qualify] Error:', error);
@@ -187,6 +187,9 @@ export class LeadIntakeController {
       if (persist) {
         if (req.auth?.role === 'ADMIN') {
           throw new ForbiddenError('Quản trị viên hệ thống (Admin) không có quyền khởi tạo dự án thay cho người dùng.');
+        }
+        if (req.auth?.role === 'VIEWER') {
+          throw new ForbiddenError('Tài khoản Quan sát viên (VIEWER) ở chế độ chỉ đọc, không có quyền tạo dự án mới.');
         }
         if (this.dbPool) {
           const titleToUse = result.draft.title || 'New Presale Project';
@@ -399,13 +402,13 @@ export class LeadIntakeController {
 
         if (!projectRole) {
           const leadCheck = await this.dbPool.query(`
-            SELECT created_by, assigned_to, status FROM leads WHERE id = $1;
-          `, [leadId]);
+            SELECT created_by, assigned_to, status FROM leads WHERE id = $1 AND organization_id = $2;
+          `, [leadId, scope.organizationId]);
           const leadRow = leadCheck.rows[0];
           if (leadRow?.created_by === scope.userId || leadRow?.assigned_to === scope.userId) {
             projectRole = 'PRESALE_LEAD';
           } else {
-            projectRole = scope.claims?.role || 'VIEWER';
+            projectRole = 'VIEWER';
           }
         }
 
@@ -467,9 +470,33 @@ export class LeadIntakeController {
     next: NextFunction
   ): Promise<void> => {
     try {
+      const leadId = requiredUuid(routeParam(req, 'id'), 'id');
+      const scope = this.leadScope(req);
+      if (this.dbPool) {
+        const checkRes = await this.dbPool.query(
+          `SELECT project_role FROM project_memberships WHERE project_id = $1 AND user_id = $2;`,
+          [leadId, scope.userId]
+        );
+        let projectRole = checkRes.rows[0]?.project_role;
+        if (!projectRole) {
+          const leadCheck = await this.dbPool.query(
+            `SELECT created_by, assigned_to FROM leads WHERE id = $1 AND organization_id = $2;`,
+            [leadId, scope.organizationId]
+          );
+          const leadRow = leadCheck.rows[0];
+          if (leadRow?.created_by === scope.userId || leadRow?.assigned_to === scope.userId) {
+            projectRole = 'PRESALE_LEAD';
+          } else {
+            projectRole = 'VIEWER';
+          }
+        }
+        if (projectRole === 'VIEWER') {
+          throw new ForbiddenError('Tài khoản Quan sát viên (VIEWER) hoặc không phải thành viên dự án không có quyền thay đổi trạng thái dự án.');
+        }
+      }
       const lead = await this.updateLeadStatusUseCase.execute(
-        routeParam(req, 'id'),
-        this.leadScope(req),
+        leadId,
+        scope,
         req.body?.status
       );
       res.status(200).json({ success: true, data: lead });
@@ -541,9 +568,12 @@ export class LeadIntakeController {
       let callerProjectRole = callerRoleCheck.rows[0]?.project_role;
 
       if (!callerProjectRole) {
-        const leadCheck = await this.dbPool.query(`SELECT created_by, assigned_to FROM leads WHERE id = $1`, [leadId]);
+        const leadCheck = await this.dbPool.query(
+          `SELECT created_by, assigned_to FROM leads WHERE id = $1 AND organization_id = $2;`,
+          [leadId, organizationId]
+        );
         const leadRow = leadCheck.rows[0];
-        if (leadRow && (!leadRow.created_by || leadRow.created_by === userId || leadRow.assigned_to === userId)) {
+        if (leadRow && (leadRow.created_by === userId || leadRow.assigned_to === userId)) {
           callerProjectRole = 'PRESALE_LEAD';
           await this.dbPool.query(`
             INSERT INTO project_memberships (project_id, user_id, project_role)
@@ -558,17 +588,14 @@ export class LeadIntakeController {
       }
 
       const userRes = await this.dbPool.query(`
-        SELECT id, email, full_name as "fullName", organization_id FROM users WHERE LOWER(email) = LOWER($1);
-      `, [email.trim()]);
+        SELECT id, email, full_name as "fullName", organization_id
+        FROM users
+        WHERE LOWER(email) = LOWER($1) AND organization_id = $2;
+      `, [email.trim(), organizationId]);
       if (userRes.rows.length === 0) {
-        throw new NotFoundError(`Không tìm thấy tài khoản với email "${email}" trong hệ thống.`);
+        throw new NotFoundError(`Không tìm thấy tài khoản với email "${email}" trong tổ chức hiện tại.`);
       }
       const targetUser = userRes.rows[0];
-
-      // Ensure user belongs to the project's organization (e.g. if they registered with a duplicate org name)
-      if (targetUser.organization_id !== organizationId) {
-        await this.dbPool.query(`UPDATE users SET organization_id = $1 WHERE id = $2;`, [organizationId, targetUser.id]);
-      }
 
       const insertRes = await this.dbPool.query(`
         INSERT INTO project_memberships (project_id, user_id, project_role)
@@ -576,11 +603,6 @@ export class LeadIntakeController {
         ON CONFLICT (project_id, user_id) DO UPDATE SET project_role = EXCLUDED.project_role, updated_at = NOW()
         RETURNING id, project_id as "projectId", user_id as "userId", project_role as "projectRole", created_at as "createdAt";
       `, [leadId, targetUser.id, projectRole]);
-
-      // If targetUser has system role VIEWER, update their primary role to match their appointed role
-      await this.dbPool.query(`
-        UPDATE users SET role = $1 WHERE id = $2 AND role = 'VIEWER';
-      `, [projectRole, targetUser.id]);
 
       await this.recordLeadAudit(req, 'PROJECT_MEMBER_ADDED', leadId, {
         targetUserId: targetUser.id,
@@ -606,7 +628,7 @@ export class LeadIntakeController {
     try {
       const leadId = requiredUuid(routeParam(req, 'id'), 'id');
       const targetUserId = requiredUuid(routeParam(req, 'userId'), 'userId');
-      const { userId, claims } = this.leadScope(req);
+      const { userId, organizationId } = this.leadScope(req);
       const { projectRole } = req.body ?? {};
       if (!projectRole) throw new ValidationError('projectRole is required.');
 
@@ -618,14 +640,20 @@ export class LeadIntakeController {
       if (!this.dbPool) throw new Error('Database pool not available.');
 
       const callerRoleCheck = await this.dbPool.query(`
-        SELECT project_role FROM project_memberships WHERE project_id = $1 AND user_id = $2;
-      `, [leadId, userId]);
+        SELECT pm.project_role
+        FROM project_memberships pm
+        INNER JOIN leads l ON l.id = pm.project_id
+        WHERE pm.project_id = $1 AND pm.user_id = $2 AND l.organization_id = $3;
+      `, [leadId, userId, organizationId]);
       let callerProjectRole = callerRoleCheck.rows[0]?.project_role;
 
       if (!callerProjectRole) {
-        const leadCheck = await this.dbPool.query(`SELECT created_by, assigned_to FROM leads WHERE id = $1`, [leadId]);
+        const leadCheck = await this.dbPool.query(
+          `SELECT created_by, assigned_to FROM leads WHERE id = $1 AND organization_id = $2;`,
+          [leadId, organizationId]
+        );
         const leadRow = leadCheck.rows[0];
-        if (leadRow && (!leadRow.created_by || leadRow.created_by === userId || leadRow.assigned_to === userId)) {
+        if (leadRow && (leadRow.created_by === userId || leadRow.assigned_to === userId)) {
           callerProjectRole = 'PRESALE_LEAD';
         }
       }
@@ -635,17 +663,14 @@ export class LeadIntakeController {
       }
 
       const updateRes = await this.dbPool.query(`
-        UPDATE project_memberships SET project_role = $1, updated_at = NOW()
-        WHERE project_id = $2 AND user_id = $3
-        RETURNING id, project_id as "projectId", user_id as "userId", project_role as "projectRole", updated_at as "updatedAt";
-      `, [projectRole, leadId, targetUserId]);
+        UPDATE project_memberships pm
+        SET project_role = $1, updated_at = NOW()
+        FROM leads l
+        WHERE pm.project_id = l.id AND l.organization_id = $4 AND pm.project_id = $2 AND pm.user_id = $3
+        RETURNING pm.id, pm.project_id as "projectId", pm.user_id as "userId", pm.project_role as "projectRole", pm.updated_at as "updatedAt";
+      `, [projectRole, leadId, targetUserId, organizationId]);
 
       if (updateRes.rows.length === 0) throw new NotFoundError('Thành viên không tồn tại trong dự án.');
-
-      // Also keep user's primary role in sync with updated project role
-      await this.dbPool.query(`
-        UPDATE users SET role = $1 WHERE id = $2;
-      `, [projectRole, targetUserId]);
 
       await this.recordLeadAudit(req, 'PROJECT_MEMBER_ROLE_UPDATED', leadId, {
         targetUserId,
@@ -663,19 +688,25 @@ export class LeadIntakeController {
     try {
       const leadId = requiredUuid(routeParam(req, 'id'), 'id');
       const targetUserId = requiredUuid(routeParam(req, 'userId'), 'userId');
-      const { userId, claims } = this.leadScope(req);
+      const { userId, organizationId } = this.leadScope(req);
 
       if (!this.dbPool) throw new Error('Database pool not available.');
 
       const callerRoleCheck = await this.dbPool.query(`
-        SELECT project_role FROM project_memberships WHERE project_id = $1 AND user_id = $2;
-      `, [leadId, userId]);
+        SELECT pm.project_role
+        FROM project_memberships pm
+        INNER JOIN leads l ON l.id = pm.project_id
+        WHERE pm.project_id = $1 AND pm.user_id = $2 AND l.organization_id = $3;
+      `, [leadId, userId, organizationId]);
       let callerProjectRole = callerRoleCheck.rows[0]?.project_role;
 
       if (!callerProjectRole) {
-        const leadCheck = await this.dbPool.query(`SELECT created_by, assigned_to FROM leads WHERE id = $1`, [leadId]);
+        const leadCheck = await this.dbPool.query(
+          `SELECT created_by, assigned_to FROM leads WHERE id = $1 AND organization_id = $2;`,
+          [leadId, organizationId]
+        );
         const leadRow = leadCheck.rows[0];
-        if (leadRow && (!leadRow.created_by || leadRow.created_by === userId || leadRow.assigned_to === userId)) {
+        if (leadRow && (leadRow.created_by === userId || leadRow.assigned_to === userId)) {
           callerProjectRole = 'PRESALE_LEAD';
         }
       }
@@ -685,8 +716,10 @@ export class LeadIntakeController {
       }
 
       await this.dbPool.query(`
-        DELETE FROM project_memberships WHERE project_id = $1 AND user_id = $2;
-      `, [leadId, targetUserId]);
+        DELETE FROM project_memberships pm
+        USING leads l
+        WHERE pm.project_id = l.id AND l.organization_id = $3 AND pm.project_id = $1 AND pm.user_id = $2;
+      `, [leadId, targetUserId, organizationId]);
 
       await this.recordLeadAudit(req, 'PROJECT_MEMBER_REMOVED', leadId, { targetUserId });
 
@@ -705,13 +738,19 @@ export class LeadIntakeController {
       // PBAC: Chỉ Trưởng dự án (PRESALE_LEAD) của dự án này mới có quyền xóa dự án. Admin không can thiệp.
       if (this.dbPool) {
         const callerRoleCheck = await this.dbPool.query(`
-          SELECT project_role FROM project_memberships WHERE project_id = $1 AND user_id = $2;
-        `, [leadId, scope.userId]);
+          SELECT pm.project_role
+          FROM project_memberships pm
+          INNER JOIN leads l ON l.id = pm.project_id
+          WHERE pm.project_id = $1 AND pm.user_id = $2 AND l.organization_id = $3;
+        `, [leadId, scope.userId, scope.organizationId]);
         let callerProjectRole = callerRoleCheck.rows[0]?.project_role;
         if (!callerProjectRole) {
-          const leadCheck = await this.dbPool.query(`SELECT created_by, assigned_to FROM leads WHERE id = $1`, [leadId]);
+          const leadCheck = await this.dbPool.query(
+            `SELECT created_by, assigned_to FROM leads WHERE id = $1 AND organization_id = $2;`,
+            [leadId, scope.organizationId]
+          );
           const leadRow = leadCheck.rows[0];
-          if (leadRow && (!leadRow.created_by || leadRow.created_by === scope.userId || leadRow.assigned_to === scope.userId)) {
+          if (leadRow && (leadRow.created_by === scope.userId || leadRow.assigned_to === scope.userId)) {
             callerProjectRole = 'PRESALE_LEAD';
           }
         }

@@ -86,10 +86,14 @@ export class PortalController {
     } catch (error) { next(error); }
   };
 
+  private extractPasscode(req: Request): string | undefined {
+    return req.header('x-portal-passcode') || (typeof req.query.passcode === 'string' ? req.query.passcode : undefined);
+  }
+
   getProposal = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const session = portalSession(req);
-      const passcode = req.header('x-portal-passcode') || (typeof req.query.passcode === 'string' ? req.query.passcode : undefined);
+      const passcode = this.extractPasscode(req);
       const proposal = await this.getProposalUseCase.execute(routeParam(req, 'proposalId'), session.organizationId, passcode);
       res.status(200).json({ success: true, data: proposal });
     } catch (error) { next(error); }
@@ -98,8 +102,10 @@ export class PortalController {
   ask = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const session = portalSession(req);
+      const proposalId = routeParam(req, 'proposalId');
+      await this.getProposalUseCase.execute(proposalId, session.organizationId, this.extractPasscode(req));
       const body = objectBody(req);
-      const answer = await this.askUseCase.execute(routeParam(req, 'proposalId'), session.organizationId, body.question);
+      const answer = await this.askUseCase.execute(proposalId, session.organizationId, body.question);
       res.status(200).json({ success: true, data: answer });
     } catch (error) { next(error); }
   };
@@ -107,7 +113,9 @@ export class PortalController {
   listComments = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const session = portalSession(req);
-      const comments = await this.listCommentsUseCase.execute(routeParam(req, 'proposalId'), session.organizationId, session.id);
+      const proposalId = routeParam(req, 'proposalId');
+      await this.getProposalUseCase.execute(proposalId, session.organizationId, this.extractPasscode(req));
+      const comments = await this.listCommentsUseCase.execute(proposalId, session.organizationId, session.id);
       res.status(200).json({ success: true, data: comments, meta: { total: comments.length } });
     } catch (error) { next(error); }
   };
@@ -115,9 +123,11 @@ export class PortalController {
   createComment = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const session = portalSession(req);
+      const proposalId = routeParam(req, 'proposalId');
+      await this.getProposalUseCase.execute(proposalId, session.organizationId, this.extractPasscode(req));
       const body = objectBody(req);
       const comment = await this.createCommentUseCase.execute({
-        proposalId: routeParam(req, 'proposalId'), organizationId: session.organizationId,
+        proposalId, organizationId: session.organizationId,
         session, body: body.body, authorName: body.authorName
       });
       res.status(201).json({ success: true, data: comment });
@@ -140,7 +150,9 @@ export class PortalController {
   listMaterials = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const session = portalSession(req);
-      const materials = await this.listMaterialsUseCase.execute(routeParam(req, 'proposalId'), session.organizationId);
+      const proposalId = routeParam(req, 'proposalId');
+      await this.getProposalUseCase.execute(proposalId, session.organizationId, this.extractPasscode(req));
+      const materials = await this.listMaterialsUseCase.execute(proposalId, session.organizationId);
       res.status(200).json({ success: true, data: materials, meta: { total: materials.length } });
     } catch (error) { next(error); }
   };
@@ -174,7 +186,7 @@ export class PortalController {
   exportPdf = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const session = portalSession(req);
-      const result = await this.exportPdfUseCase.execute(routeParam(req, 'proposalId'), session);
+      const result = await this.exportPdfUseCase.execute(routeParam(req, 'proposalId'), session, this.extractPasscode(req));
       res.setHeader('Content-Type', 'application/pdf');
       res.setHeader('Content-Disposition', `attachment; filename="${encodeURIComponent(result.filename)}"`);
       res.setHeader('Content-Length', result.buffer.length);

@@ -582,8 +582,8 @@ export class PostgresSettingsRepository {
     const userRes = await this.pool.query<{ id: string; email: string; full_name: string; organization_id: string | null }>(
       `SELECT id, email, full_name, organization_id
        FROM users
-       WHERE lower(email) = lower($1)
-          OR (organization_id = $2 AND lower(full_name) = lower($1))
+       WHERE organization_id = $2
+         AND (lower(email) = lower($1) OR lower(full_name) = lower($1))
        LIMIT 1;`,
       [trimmed, input.organizationId]
     );
@@ -875,10 +875,14 @@ export class PostgresSettingsRepository {
     return this.getAIConfig(false);
   }
 
-  async listGlobalUsers(query: { search?: string; role?: string; status?: string; page: number; limit: number }) {
+  async listGlobalUsers(query: { organizationId?: string | null; search?: string; role?: string; status?: string; page: number; limit: number }) {
     const conditions: string[] = [];
     const params: unknown[] = [];
 
+    if (query.organizationId) {
+      params.push(query.organizationId);
+      conditions.push(`u.organization_id = $${params.length}`);
+    }
     if (query.search) {
       params.push(`%${query.search}%`);
       conditions.push(`(u.email ILIKE $${params.length} OR u.full_name ILIKE $${params.length})`);
@@ -929,9 +933,15 @@ export class PostgresSettingsRepository {
     };
   }
 
-  async setUserGlobalStatus(targetUserId: string, status: UserStatus, adminId: string): Promise<void> {
+  async setUserGlobalStatus(targetUserId: string, status: UserStatus, adminId: string, organizationId?: string | null): Promise<void> {
     if (targetUserId === adminId && status !== 'ACTIVE') {
       throw new ValidationError('Không thể tự khóa tài khoản Quản trị viên đang đăng nhập.');
+    }
+    const params: unknown[] = [status, targetUserId];
+    let orgCondition = '';
+    if (organizationId) {
+      params.push(organizationId);
+      orgCondition = ` AND organization_id = $${params.length}`;
     }
     const res = await this.pool.query(
       `UPDATE users
@@ -939,8 +949,8 @@ export class PostgresSettingsRepository {
            failed_login_attempts = CASE WHEN $1::text = 'ACTIVE' THEN 0 ELSE failed_login_attempts END,
            locked_until = CASE WHEN $1::text = 'ACTIVE' THEN NULL ELSE locked_until END,
            updated_at = NOW()
-       WHERE id = $2;`,
-      [status, targetUserId]
+       WHERE id = $2${orgCondition};`,
+      params
     );
     if ((res.rowCount ?? 0) === 0) throw new NotFoundError('User not found.');
     if (status !== 'ACTIVE') {
@@ -948,10 +958,16 @@ export class PostgresSettingsRepository {
     }
   }
 
-  async createEmergencyPasswordReset(targetUserId: string, frontendUrl: string, ttlMinutes: number) {
+  async createEmergencyPasswordReset(targetUserId: string, frontendUrl: string, ttlMinutes: number, organizationId?: string | null) {
+    const params: unknown[] = [targetUserId];
+    let orgCondition = '';
+    if (organizationId) {
+      params.push(organizationId);
+      orgCondition = ` AND organization_id = $${params.length}`;
+    }
     const uRes = await this.pool.query<{ id: string; email: string }>(
-      `SELECT id, email FROM users WHERE id = $1 LIMIT 1;`,
-      [targetUserId]
+      `SELECT id, email FROM users WHERE id = $1${orgCondition} LIMIT 1;`,
+      params
     );
     if (!uRes.rows[0]) throw new NotFoundError('User not found.');
     const token = createOpaqueToken();
@@ -972,9 +988,13 @@ export class PostgresSettingsRepository {
     };
   }
 
-  async listSystemSecurityAuditLogs(query: { action?: string; page: number; limit: number }) {
+  async listSystemSecurityAuditLogs(query: { organizationId?: string | null; action?: string; page: number; limit: number }) {
     const conditions: string[] = [];
     const params: unknown[] = [];
+    if (query.organizationId) {
+      params.push(query.organizationId);
+      conditions.push(`a.organization_id = $${params.length}`);
+    }
     if (query.action) {
       params.push(`%${query.action}%`);
       conditions.push(`a.action ILIKE $${params.length}`);

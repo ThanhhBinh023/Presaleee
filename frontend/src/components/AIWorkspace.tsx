@@ -121,7 +121,7 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
       const list = await fetchLeads();
       setProjects(list);
 
-      const savedLeadId = preferredLeadId;
+      const savedLeadId = preferredLeadId ?? localStorage.getItem('presaleee_active_lead_id') ?? undefined;
       if (savedLeadId && list.some(p => p.id === savedLeadId)) {
         setSelectedProjectId(savedLeadId);
         localStorage.setItem('presaleee_active_lead_id', savedLeadId);

@@ -163,6 +163,9 @@ export class SettingsController {
     try {
       if (!req.auth?.sub) throw new UnauthorizedError();
       const state = await this.settingsRepo.getTwoFactorState(req.auth.sub);
+      if (state.enabled) {
+        throw new ForbiddenError('2FA đã được bật. Vui lòng tắt 2FA hiện tại bằng mã OTP trước khi thiết lập lại.');
+      }
       const secret = generateTotpSecret();
       await this.settingsRepo.setPendingTwoFactorSecret(req.auth.sub, secret);
       const otpauthUrl = buildOtpAuthUri(state.email, secret, 'Presaleee');
@@ -629,10 +632,13 @@ export class SettingsController {
 
   listGlobalUsers = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
-      requireAdmin(req);
-      const page = Math.max(1, Number(req.query.page || 1));
-      const limit = Math.max(1, Math.min(100, Number(req.query.limit || 20)));
+      const admin = requireAdmin(req);
+      const rawPage = Number(req.query.page ?? 1);
+      const rawLimit = Number(req.query.limit ?? 20);
+      const page = Number.isFinite(rawPage) ? Math.max(1, Math.trunc(rawPage)) : 1;
+      const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(100, Math.trunc(rawLimit))) : 20;
       const result = await this.settingsRepo.listGlobalUsers({
+        organizationId: admin.organizationId,
         search: typeof req.query.search === 'string' ? req.query.search.trim() : undefined,
         role: typeof req.query.role === 'string' && (USER_ROLES as readonly string[]).includes(req.query.role) ? req.query.role : undefined,
         status: typeof req.query.status === 'string' && (USER_STATUSES as readonly string[]).includes(req.query.status) ? req.query.status : undefined,
@@ -655,7 +661,7 @@ export class SettingsController {
       if (status !== 'ACTIVE' && status !== 'DEACTIVATED') {
         throw new ValidationError('Trạng thái người dùng chỉ chấp nhận ACTIVE hoặc DEACTIVATED.');
       }
-      await this.settingsRepo.setUserGlobalStatus(targetUserId, status, admin.userId);
+      await this.settingsRepo.setUserGlobalStatus(targetUserId, status, admin.userId, admin.organizationId);
       await this.auditRepo.record({
         organizationId: admin.organizationId || '00000000-0000-0000-0000-000000000000',
         actorId: admin.userId,
@@ -676,7 +682,8 @@ export class SettingsController {
       const result = await this.settingsRepo.createEmergencyPasswordReset(
         targetUserId,
         env.frontendUrl,
-        env.passwordResetTokenTtlMinutes
+        env.passwordResetTokenTtlMinutes,
+        admin.organizationId
       );
       await this.auditRepo.record({
         organizationId: admin.organizationId || '00000000-0000-0000-0000-000000000000',
@@ -693,10 +700,13 @@ export class SettingsController {
 
   listSystemAuditLogs = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
-      requireAdmin(req);
-      const page = Math.max(1, Number(req.query.page || 1));
-      const limit = Math.max(1, Math.min(100, Number(req.query.limit || 25)));
+      const admin = requireAdmin(req);
+      const rawPage = Number(req.query.page ?? 1);
+      const rawLimit = Number(req.query.limit ?? 25);
+      const page = Number.isFinite(rawPage) ? Math.max(1, Math.trunc(rawPage)) : 1;
+      const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(100, Math.trunc(rawLimit))) : 25;
       const result = await this.settingsRepo.listSystemSecurityAuditLogs({
+        organizationId: admin.organizationId,
         action: typeof req.query.action === 'string' ? req.query.action.trim() : undefined,
         page,
         limit

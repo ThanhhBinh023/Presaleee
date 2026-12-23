@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { LeadIntakeController } from '../controllers/LeadIntakeController.js';
-import { requireAuth, requireOrganization } from '../middlewares/requireAuth.js';
+import { requireAuth, requireNotViewer, requireOrganization } from '../middlewares/requireAuth.js';
 
 export function createLeadIntakeRouter(controller: LeadIntakeController): Router {
   const router = Router();
@@ -8,8 +8,8 @@ export function createLeadIntakeRouter(controller: LeadIntakeController): Router
   // List existing leads (strictly scoped to user's organization)
   router.get('/', requireAuth, requireOrganization, controller.listLeads);
 
-  // Create a lead from the reviewed intake draft (allowed for all organization members)
-  router.post('/', requireAuth, requireOrganization, controller.createLead);
+  // Create a lead from the reviewed intake draft (blocked for read-only VIEWER)
+  router.post('/', requireAuth, requireOrganization, requireNotViewer, controller.createLead);
 
   // Analyze RFP text and return an unsaved draft (open to all organization members)
   router.post('/intake/analyze', requireAuth, requireOrganization, controller.analyze);

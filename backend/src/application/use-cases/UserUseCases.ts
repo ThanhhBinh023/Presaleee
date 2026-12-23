@@ -199,6 +199,10 @@ export class UpdateMemberUseCase {
     assignIfPresent(dto, updates, 'status', value => optionalEnum(value, USER_STATUSES, 'status'));
     if (Object.keys(updates).length === 0) throw new ValidationError('At least one editable field is required.');
 
+    if (target.role === 'ADMIN' && scope.role !== 'ADMIN') {
+      throw new ForbiddenError('Chỉ Quản trị viên hệ thống (ADMIN) mới có quyền chỉnh sửa tài khoản ADMIN.');
+    }
+
     if (updates.role === 'ADMIN' && target.role !== 'ADMIN') {
       throw new ForbiddenError('Tài khoản quản trị cấp cao nhất (System Admin) chỉ được khởi tạo cứng qua mã nguồn/seed script, không thể nâng cấp qua giao diện.');
     }

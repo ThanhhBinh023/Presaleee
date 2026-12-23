@@ -1,4 +1,4 @@
-import { apiRequest, apiRequestWithMeta } from './apiClient';
+import { apiFetchBlob, apiRequest, apiRequestWithMeta } from './apiClient';
 import type { ListMeta } from '../types/auth';
 import type { AdminPlatformAnalytics, DashboardActivity, DashboardLead, DashboardOverview } from '../types/dashboard';
 
@@ -28,27 +28,13 @@ export const dashboardService = {
   },
 
   exportExcel: async (period?: string): Promise<Blob> => {
-    const token = localStorage.getItem('presaleee_access_token') || localStorage.getItem('presaleee_auth_token');
     const query = period ? `?period=${encodeURIComponent(period)}` : '';
-    const res = await fetch(`${PREFIX}/admin/export-excel${query}`, {
-      headers: {
-        ...(token ? { Authorization: `Bearer ${token}` } : {})
-      }
-    });
-    if (!res.ok) throw new Error('Không thể xuất báo cáo Excel từ hệ thống.');
-    return res.blob();
+    return apiFetchBlob(`${PREFIX}/admin/export-excel${query}`);
   },
 
   exportPdf: async (period?: string): Promise<Blob> => {
-    const token = localStorage.getItem('presaleee_access_token') || localStorage.getItem('presaleee_auth_token');
     const query = period ? `?period=${encodeURIComponent(period)}` : '';
-    const res = await fetch(`${PREFIX}/admin/export-pdf${query}`, {
-      headers: {
-        ...(token ? { Authorization: `Bearer ${token}` } : {})
-      }
-    });
-    if (!res.ok) throw new Error('Không thể xuất báo cáo PDF từ hệ thống.');
-    return res.blob();
+    return apiFetchBlob(`${PREFIX}/admin/export-pdf${query}`);
   },
 
   revokePortalSession: (sessionId: string) => {

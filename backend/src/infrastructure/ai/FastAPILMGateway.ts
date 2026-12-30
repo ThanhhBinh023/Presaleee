@@ -24,7 +24,7 @@ export class FastAPILMGateway implements ILLMGateway {
   private geminiClient: GoogleGenAI | null = null;
 
   constructor(baseUrl?: string) {
-    this.baseUrl = baseUrl || env.aiServiceUrl;
+    this.baseUrl = (baseUrl || env.aiServiceUrl).replace(/\/+$/, '');
   }
 
   private getGeminiClient(): GoogleGenAI {
@@ -38,7 +38,7 @@ export class FastAPILMGateway implements ILLMGateway {
   }
 
   async generate(options: LLMGenerateOptions): Promise<string> {
-    // 1. Try local FastAPI AI service first (with generous 30s timeout)
+    // 1. Try FastAPI AI service first (supports local or remote Kaggle/ngrok Qwen 4B)
     try {
       const response = await axios.post(
         `${this.baseUrl}/api/v1/generate`,
@@ -48,7 +48,12 @@ export class FastAPILMGateway implements ILLMGateway {
           temperature: options.temperature ?? 0.2,
           max_tokens: options.maxTokens ?? 2000
         },
-        { timeout: 30000 }
+        {
+          timeout: 90000,
+          headers: {
+            'ngrok-skip-browser-warning': 'true'
+          }
+        }
       );
 
       if (response.data && typeof response.data.output === 'string' && response.data.output.trim().length > 0) {

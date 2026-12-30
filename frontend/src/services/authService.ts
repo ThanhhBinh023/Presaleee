@@ -1,4 +1,4 @@
-import { apiRequest } from './apiClient';
+import { API_BASE_URL, apiRequest } from './apiClient';
 import type {
   ForgotPasswordData,
   MessageData,
@@ -42,6 +42,5 @@ export const authService = {
 
   oauthProviders: () => apiRequest<{ google: boolean }>(`${AUTH_PREFIX}/oauth/providers`),
 
-  getGoogleOAuthUrl: () =>
-    `${(import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000').replace(/\/$/, '')}${AUTH_PREFIX}/oauth/google`
+  getGoogleOAuthUrl: () => `${API_BASE_URL}${AUTH_PREFIX}/oauth/google`
 };

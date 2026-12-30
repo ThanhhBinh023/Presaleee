@@ -52,8 +52,9 @@ else:
     print("[WARN] Warning: GEMINI_API_KEY is not set.")
 
 # 2. Khởi tạo LLM Engine (Hỗ trợ Local Qwen LoRA và Gemini Cloud LLM fallback)
-BASE_MODEL_NAME = "Qwen/Qwen1.5-4B-Chat"
-ADAPTER_PATH = "./ai/qwen_presale_adapter_v2" if os.path.isdir("./ai/qwen_presale_adapter_v2") else "./qwen_presale_adapter_v2"
+BASE_MODEL_NAME = os.getenv("BASE_MODEL_NAME", "Qwen/Qwen1.5-4B-Chat")
+_default_adapter = "./ai/qwen_presale_adapter_v2" if os.path.isdir("./ai/qwen_presale_adapter_v2") else "./qwen_presale_adapter_v2"
+ADAPTER_PATH = os.getenv("ADAPTER_PATH", _default_adapter)
 llm_model = None
 tokenizer = None
 local_llm_attempted = False
@@ -148,6 +149,8 @@ def health():
     return {
         "status": "ok",
         "service": "presaleee-ai-engine",
+        "qwen_loaded": llm_model is not None,
+        "adapter_path": ADAPTER_PATH,
         "gemini_available": gemini_client is not None
     }
 
@@ -285,5 +288,8 @@ def generate_endpoint(req: GenerateRequest):
 if __name__ == "__main__":
     import uvicorn
     port = int(os.getenv("AI_PORT", "8000"))
+    if os.getenv("PRELOAD_LLM", "false").lower() == "true":
+        print("[INFO] PRELOAD_LLM=true — loading Qwen1.5-4B LoRA before starting server...")
+        get_local_llm()
     print(f"[OK] Starting Presaleee AI Engine on port {port}...")
     uvicorn.run(app, host="0.0.0.0", port=port, log_level="info")

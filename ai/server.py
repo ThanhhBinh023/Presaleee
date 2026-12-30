@@ -105,15 +105,24 @@ def get_local_llm():
 
             print("Loading Qwen1.5-4B LoRA adapter...")
             loaded_tokenizer = AutoTokenizer.from_pretrained(ADAPTER_PATH, trust_remote_code=True)
-            device = "mps" if torch.backends.mps.is_available() else ("cuda" if torch.cuda.is_available() else "cpu")
+            default_device = "mps" if torch.backends.mps.is_available() else ("cuda" if torch.cuda.is_available() else "cpu")
+            device = os.getenv("AI_DEVICE", default_device).strip() or default_device
             dtype = torch.float16 if device != "cpu" else torch.float32
 
-            base_model = AutoModelForCausalLM.from_pretrained(
-                BASE_MODEL_NAME,
-                torch_dtype=dtype,
-                device_map={"": device},
-                trust_remote_code=True
-            )
+            if device == "cuda":
+                base_model = AutoModelForCausalLM.from_pretrained(
+                    BASE_MODEL_NAME,
+                    dtype=dtype,
+                    device_map={"": device},
+                    trust_remote_code=True
+                )
+            else:
+                base_model = AutoModelForCausalLM.from_pretrained(
+                    BASE_MODEL_NAME,
+                    dtype=dtype,
+                    low_cpu_mem_usage=True,
+                    trust_remote_code=True
+                ).to(device)
             loaded_model = PeftModel.from_pretrained(base_model, ADAPTER_PATH)
             loaded_model.eval()
             tokenizer = loaded_tokenizer
@@ -126,7 +135,7 @@ def get_local_llm():
             print(f"[WARN] Failed to load local Qwen model: {e}. Falling back to Gemini Cloud LLM.")
             return None, None
 
-GEMINI_CANDIDATE_MODELS = ["gemini-3-flash-preview", "gemini-3.1-flash-lite"]
+GEMINI_CANDIDATE_MODELS = ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3-flash-preview"]
 JSON_TASK_MODES = {1, 2, 4}
 
 def clean_markdown_fences(text: str) -> str:
@@ -308,9 +317,12 @@ def generate_endpoint(req: GenerateRequest):
             text_input = local_tok.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
             with _local_inference_semaphore:
                 inputs = local_tok(text_input, return_tensors="pt").to(local_model.device)
+                local_max_tokens = min(max_toks, 768) if req.task_mode in JSON_TASK_MODES else min(max_toks, 1200)
                 gen_kwargs = {
-                    "max_new_tokens": max_toks,
+                    "max_new_tokens": local_max_tokens,
                     "do_sample": temp > 0,
+                    "repetition_penalty": 1.08,
+                    "use_cache": True,
                     "pad_token_id": local_tok.eos_token_id,
                 }
                 if temp > 0:

@@ -1,11 +1,15 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   CheckCircle2,
   AlertCircle,
   HelpCircle,
   ArrowRight,
   Sparkles,
-  Zap
+  Zap,
+  Upload,
+  FileSpreadsheet,
+  Loader2,
+  X
 } from 'lucide-react';
 import { AppSidebar } from './workspace/AppSidebar';
 import { useClientDirectory } from '../hooks/useClientDirectory';
@@ -61,6 +65,13 @@ export const RfpIntake: React.FC<RfpIntakeProps> = ({
 
   const [inquiryText, setInquiryText] = useState('');
   const [source, setSource] = useState<LeadSource>('MANUAL');
+  const [uploadingFile, setUploadingFile] = useState(false);
+  const [uploadedFileInfo, setUploadedFileInfo] = useState<{
+    fileName: string;
+    sheetCount: number;
+    truncated: boolean;
+  } | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [analyzing, setAnalyzing] = useState(false);
   const [analyzeError, setAnalyzeError] = useState<string | null>(null);
   const [draft, setDraft] = useState<LeadIntakeDraft | null>(null);
@@ -73,6 +84,45 @@ export const RfpIntake: React.FC<RfpIntakeProps> = ({
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [savedLeadId, setSavedLeadId] = useState<string | null>(null);
+
+  const handleFileSelected = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+
+    const lower = file.name.toLowerCase();
+    if (!lower.endsWith('.xlsx') && !lower.endsWith('.csv') && !lower.endsWith('.txt') && !lower.endsWith('.md')) {
+      setAnalyzeError('Chỉ hỗ trợ file .xlsx, .csv, .txt hoặc .md.');
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setAnalyzeError('File vượt quá giới hạn 5MB.');
+      return;
+    }
+
+    setUploadingFile(true);
+    setAnalyzeError(null);
+    try {
+      const contentBase64 = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+        reader.onerror = () => reject(new Error('Không thể đọc file từ máy tính.'));
+        reader.readAsDataURL(file);
+      });
+
+      const parsed = await leadService.parseIntakeFile(file.name, contentBase64);
+      setInquiryText(parsed.text);
+      setUploadedFileInfo({
+        fileName: parsed.fileName,
+        sheetCount: parsed.sheetCount,
+        truncated: parsed.truncated
+      });
+    } catch (err) {
+      setAnalyzeError(err instanceof Error ? err.message : 'Không thể đọc nội dung file.');
+    } finally {
+      setUploadingFile(false);
+    }
+  };
 
   const handleRunIntake = async () => {
     setAnalyzing(true);
@@ -194,26 +244,73 @@ export const RfpIntake: React.FC<RfpIntakeProps> = ({
                   </select>
                 </div>
 
-                <div className="flex items-center justify-between mb-1">
+                <div className="flex items-center justify-between gap-2 mb-1 flex-wrap">
                   <span className="text-xs font-semibold text-slate-700">Customer request / RFP brief</span>
-                  <button
-                    type="button"
-                    onClick={() => setInquiryText(SAMPLE_RFP)}
-                    className="text-[10px] text-brand-600 hover:underline font-mono"
-                  >
-                    Dán mẫu POS Retail RFP
-                  </button>
+                  <div className="flex items-center gap-3">
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      accept=".xlsx,.csv,.txt,.md"
+                      onChange={(e) => void handleFileSelected(e)}
+                      className="hidden"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      disabled={uploadingFile || analyzing}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-brand-200 bg-emerald-50 hover:bg-emerald-100 text-brand-700 text-[11px] font-semibold font-mono transition-colors disabled:opacity-50 cursor-pointer"
+                    >
+                      {uploadingFile ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Upload className="w-3.5 h-3.5" />
+                      )}
+                      <span>{uploadingFile ? 'Đang đọc file…' : 'Upload Excel / Text'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setInquiryText(SAMPLE_RFP);
+                        setUploadedFileInfo(null);
+                      }}
+                      className="text-[10px] text-brand-600 hover:underline font-mono"
+                    >
+                      Dán mẫu POS Retail RFP
+                    </button>
+                  </div>
                 </div>
+                {uploadedFileInfo && (
+                  <div className="flex items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-[11px] font-mono text-emerald-800">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <FileSpreadsheet className="w-3.5 h-3.5 shrink-0 text-emerald-600" />
+                      <span className="truncate font-semibold">{uploadedFileInfo.fileName}</span>
+                      {uploadedFileInfo.sheetCount > 0 && (
+                        <span className="shrink-0 text-emerald-700">({uploadedFileInfo.sheetCount} sheets)</span>
+                      )}
+                      {uploadedFileInfo.truncated && (
+                        <span className="shrink-0 text-amber-700">· đã cắt còn 50.000 ký tự</span>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setUploadedFileInfo(null)}
+                      className="text-emerald-600 hover:text-emerald-900 cursor-pointer"
+                      aria-label="Dismiss uploaded file notice"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
                 <label className="text-xs font-semibold text-slate-700 block">
                   <textarea
                     rows={8}
                     value={inquiryText}
                     onChange={(e) => setInquiryText(e.target.value)}
-                    placeholder="Dán hoặc nhập yêu cầu dự án / RFP brief từ khách hàng vào đây để AI phân tích..."
+                    placeholder="Dán yêu cầu dự án hoặc bấm 'Upload Excel / Text' (.xlsx, .csv, .txt, .md) để trích xuất nội dung cho AI phân tích..."
                     className="mt-1 w-full p-3 rounded-xl border border-slate-200 bg-slate-50/70 text-xs font-mono text-slate-800 focus:outline-none focus:border-brand-500"
                   />
                 </label>
-                <p className="text-[10px] font-mono text-slate-400">{inquiryText.length} / 50000 characters. File upload is not wired — the backend parser is still pending.</p>
+                <p className="text-[10px] font-mono text-slate-400">{inquiryText.length} / 50000 characters. Hỗ trợ upload file .xlsx, .csv, .txt, .md (tối đa 5MB).</p>
 
                 {analyzeError && <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">{analyzeError}</p>}
 

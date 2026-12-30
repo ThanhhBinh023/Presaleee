@@ -1,5 +1,6 @@
 import { Request, Response, NextFunction } from 'express';
 import { Pool } from 'pg';
+import ExcelJS from 'exceljs';
 import { AnalyzeLeadIntakeUseCase } from '../../application/use-cases/AnalyzeLeadIntakeUseCase.js';
 import { AnalyzeLeadIntakeInputDTO } from '../../application/dtos/AnalyzeLeadIntakeDTO.js';
 import {
@@ -767,6 +768,108 @@ export class LeadIntakeController {
       });
     } catch (error) {
       console.error('[LeadIntakeController.deleteLead] Error:', error);
+      next(error);
+    }
+  };
+
+  parseIntakeFile = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      this.leadScope(req);
+      const body = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
+      const fileName = typeof body.fileName === 'string' ? body.fileName.trim() : '';
+      const contentBase64 = typeof body.contentBase64 === 'string' ? body.contentBase64.trim() : '';
+
+      if (!fileName || !contentBase64) {
+        throw new ValidationError('fileName and contentBase64 are required.');
+      }
+
+      const lower = fileName.toLowerCase();
+      const isExcel = lower.endsWith('.xlsx');
+      const isPlainText = lower.endsWith('.txt') || lower.endsWith('.csv') || lower.endsWith('.md');
+      if (!isExcel && !isPlainText) {
+        throw new ValidationError('Only .xlsx, .csv, .txt, and .md files are supported.');
+      }
+
+      const cleanedBase64 = contentBase64.includes(',') ? contentBase64.slice(contentBase64.indexOf(',') + 1) : contentBase64;
+      const buffer = Buffer.from(cleanedBase64, 'base64');
+      if (buffer.length === 0) {
+        throw new ValidationError('Uploaded file is empty.');
+      }
+      const MAX_FILE_BYTES = 5 * 1024 * 1024; // 5MB
+      if (buffer.length > MAX_FILE_BYTES) {
+        throw new ValidationError('File exceeds the 5MB upload limit.');
+      }
+
+      let rawText = '';
+      const sheetNames: string[] = [];
+
+      if (isPlainText) {
+        rawText = buffer.toString('utf8').replace(/\r\n/g, '\n').trim();
+      } else {
+        const workbook = new ExcelJS.Workbook();
+        await workbook.xlsx.load(buffer as unknown as Parameters<typeof workbook.xlsx.load>[0]);
+
+        const cellToString = (val: unknown): string => {
+          if (val === null || val === undefined) return '';
+          if (typeof val === 'string') return val.trim();
+          if (typeof val === 'number' || typeof val === 'boolean') return String(val);
+          if (val instanceof Date) return val.toISOString().slice(0, 10);
+          if (typeof val === 'object') {
+            const obj = val as Record<string, unknown>;
+            if (Array.isArray(obj.richText)) {
+              return obj.richText
+                .map((part) => (part && typeof part === 'object' && typeof (part as Record<string, unknown>).text === 'string' ? (part as Record<string, unknown>).text : ''))
+                .join('')
+                .trim();
+            }
+            if ('result' in obj && obj.result !== undefined && obj.result !== null) {
+              return cellToString(obj.result);
+            }
+            if (typeof obj.text === 'string') return obj.text.trim();
+            if (typeof obj.hyperlink === 'string') return obj.hyperlink.trim();
+          }
+          return '';
+        };
+
+        const sheetBlocks: string[] = [];
+        workbook.eachSheet((worksheet) => {
+          const lines: string[] = [];
+          worksheet.eachRow({ includeEmpty: false }, (row) => {
+            const values = Array.isArray(row.values) ? row.values.slice(1) : [];
+            const cells = values.map(cellToString).filter((c) => c.length > 0);
+            if (cells.length > 0) {
+              lines.push(cells.join(' | '));
+            }
+          });
+          if (lines.length > 0) {
+            sheetNames.push(worksheet.name);
+            sheetBlocks.push(`=== Sheet: ${worksheet.name} ===\n${lines.join('\n')}`);
+          }
+        });
+
+        rawText = sheetBlocks.join('\n\n').trim();
+      }
+
+      if (!rawText) {
+        throw new ValidationError('No readable text content was found in the uploaded file.');
+      }
+
+      const MAX_CHARS = 50000;
+      const truncated = rawText.length > MAX_CHARS;
+      const text = truncated ? rawText.slice(0, MAX_CHARS) : rawText;
+
+      res.status(200).json({
+        success: true,
+        data: {
+          fileName,
+          text,
+          sheetCount: sheetNames.length,
+          sheetNames,
+          originalLength: rawText.length,
+          truncated
+        }
+      });
+    } catch (error) {
       next(error);
     }
   };

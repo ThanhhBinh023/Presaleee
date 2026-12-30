@@ -484,15 +484,31 @@ ${uiBrief.interaction_flow}
     const data = JSON.parse(JSON.stringify(currentSheet.sheetData));
     let applied = false;
 
-    // If selectedText is inside data, replace it
-    if (selectedText) {
+    // If selectedText is inside data, replace it (with whitespace-normalized fallback so multiline selections match)
+    const trimmedSelection = selectedText.trim();
+    if (trimmedSelection) {
+      const normalizedSelection = trimmedSelection.replace(/\s+/g, ' ');
+      const escapeRegExp = (str: string) => str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const flexiblePattern = new RegExp(
+        normalizedSelection.split(' ').map(escapeRegExp).join('\\s+'),
+        'm'
+      );
+
       function replaceSub(obj: any): boolean {
         let changed = false;
         if (typeof obj === 'object' && obj !== null) {
           for (const k of Object.keys(obj)) {
-            if (typeof obj[k] === 'string' && obj[k].includes(selectedText)) {
-              obj[k] = obj[k].replace(selectedText, suggestedText);
-              changed = true;
+            if (typeof obj[k] === 'string') {
+              if (obj[k].includes(selectedText)) {
+                obj[k] = obj[k].replace(selectedText, suggestedText);
+                changed = true;
+              } else if (obj[k].includes(trimmedSelection)) {
+                obj[k] = obj[k].replace(trimmedSelection, suggestedText);
+                changed = true;
+              } else if (flexiblePattern.test(obj[k])) {
+                obj[k] = obj[k].replace(flexiblePattern, suggestedText);
+                changed = true;
+              }
             } else if (typeof obj[k] === 'object') {
               if (replaceSub(obj[k])) changed = true;
             }
@@ -501,9 +517,18 @@ ${uiBrief.interaction_flow}
         return changed;
       }
       applied = replaceSub(data);
+
+      // Never silently create a new card when the user explicitly highlighted text to replace
+      if (!applied) {
+        toast.error(
+          'Không tìm thấy đúng đoạn văn bản đang bôi đen trong Sheet này. Vui lòng bôi đen lại đoạn cần sửa rồi bấm Áp dụng.',
+          'Không khớp đoạn bôi đen'
+        );
+        return;
+      }
     }
 
-    // Default primary field fallbacks
+    // Default primary field fallbacks (only when no existing text was selected)
     if (!applied) {
       if (activeSheetName === 'Overview' && data.executiveSummary !== undefined) {
         data.executiveSummary = suggestedText;

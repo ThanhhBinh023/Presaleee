@@ -137,6 +137,50 @@ export class MeetingController {
     } catch (error) { next(error); }
   };
 
+  updateMeeting = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const input = body(req);
+      if (Array.isArray(input.actionItems)) {
+        const { organizationId, userId, role } = context(req);
+        const meetingId = routeParam(req, 'meetingId');
+        const leadId = await this.resolveLeadIdFromMeeting(meetingId);
+        if (leadId) await this.verifyWriteAccess(leadId, userId, organizationId, role);
+
+        const normalizedItems = input.actionItems
+          .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object')
+          .map((item) => ({
+            task: typeof item.task === 'string' ? item.task.trim() : '',
+            assignee: typeof item.assignee === 'string' && item.assignee.trim() ? item.assignee.trim() : null,
+            deadline: typeof item.deadline === 'string' && item.deadline.trim() ? item.deadline.trim() : null,
+            completed: Boolean(item.completed)
+          }))
+          .filter((item) => item.task.length > 0);
+
+        if (this.dbPool) {
+          await this.dbPool.query(
+            `UPDATE meetings m
+             SET action_items = $3::jsonb,
+                 analysis = CASE
+                   WHEN m.analysis IS NOT NULL AND jsonb_typeof(m.analysis) = 'object'
+                   THEN jsonb_set(m.analysis, '{actionItems}', $3::jsonb, true)
+                   ELSE m.analysis
+                 END,
+                 updated_at = NOW()
+             FROM leads l
+             WHERE m.id = $1 AND l.id = m.lead_id AND l.organization_id = $2;`,
+            [meetingId, organizationId, JSON.stringify(normalizedItems)]
+          );
+        }
+
+        const meeting = await this.getUseCase.execute(meetingId, organizationId);
+        res.status(200).json({ success: true, data: meeting });
+        return;
+      }
+
+      return this.saveTranscript(req, res, next);
+    } catch (error) { next(error); }
+  };
+
   analyze = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const { organizationId, userId, role } = context(req);

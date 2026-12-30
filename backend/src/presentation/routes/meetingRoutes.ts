@@ -50,7 +50,7 @@ export function createMeetingRouter(controller: MeetingController): Router {
   // Alias PATCH /:meetingId/lifecycle and PUT /:meetingId
   router.patch('/:meetingId/lifecycle', controller.updateStatus);
   router.patch('/:meetingId/status', controller.updateStatus);
-  router.put('/:meetingId', controller.saveTranscript);
+  router.put('/:meetingId', controller.updateMeeting);
 
   return router;
 }

@@ -19,7 +19,7 @@ const SYSTEM_PROMPTS: Record<number, string> = {
     "You are a Principal Solutions Architect for 'Presaleee'. Provide technical architecture, stack justification, and NFRs."
 };
 
-export const GEMINI_CANDIDATE_MODELS = ['gemini-3-flash-preview', 'gemini-3.1-flash-lite', 'gemini-2.5-flash'] as const;
+export const GEMINI_CANDIDATE_MODELS = ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-3-flash-preview'] as const;
 
 export class FastAPILMGateway implements ILLMGateway {
   private readonly baseUrl: string;
@@ -53,7 +53,7 @@ export class FastAPILMGateway implements ILLMGateway {
           max_tokens: options.maxTokens ?? 2000
         },
         {
-          timeout: 90000,
+          timeout: 60000,
           headers: {
             'ngrok-skip-browser-warning': 'true',
             ...(internalApiKey ? { 'X-Internal-API-Key': internalApiKey } : {})

@@ -13,7 +13,7 @@ import type {
 } from '../types/lead';
 
 const LEADS_PREFIX = '/api/v1/leads';
-const AI_TIMEOUT_MS = 90_000;
+const AI_TIMEOUT_MS = 120_000;
 
 /** Both `/qualify` and `/qualifications` run the same use case and answer with this envelope. */
 export interface QualifyResult {
@@ -192,7 +192,23 @@ function toQueryString(query: LeadListQuery): string {
   return serialized ? `?${serialized}` : '';
 }
 
+export interface ParseIntakeFileResult {
+  fileName: string;
+  text: string;
+  sheetCount: number;
+  sheetNames: string[];
+  originalLength: number;
+  truncated: boolean;
+}
+
 export const leadService = {
+  parseIntakeFile: (fileName: string, contentBase64: string) =>
+    apiRequest<ParseIntakeFileResult>(`${LEADS_PREFIX}/intake/parse-file`, {
+      method: 'POST',
+      body: { fileName, contentBase64 },
+      timeoutMs: 30_000
+    }),
+
   analyzeIntake: (rawRfpContent: string, source?: LeadSource) =>
     apiRequest<AnalyzeLeadResult>(`${LEADS_PREFIX}/intake/analyze`, {
       method: 'POST',

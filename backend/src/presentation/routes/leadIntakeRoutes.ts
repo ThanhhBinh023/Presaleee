@@ -11,6 +11,9 @@ export function createLeadIntakeRouter(controller: LeadIntakeController): Router
   // Create a lead from the reviewed intake draft (blocked for read-only VIEWER)
   router.post('/', requireAuth, requireOrganization, requireNotViewer, controller.createLead);
 
+  // Parse uploaded RFP file (.xlsx, .csv, .txt, .md) into normalized text for intake review
+  router.post('/intake/parse-file', requireAuth, requireOrganization, controller.parseIntakeFile);
+
   // Analyze RFP text and return an unsaved draft (open to all organization members)
   router.post('/intake/analyze', requireAuth, requireOrganization, controller.analyze);
 

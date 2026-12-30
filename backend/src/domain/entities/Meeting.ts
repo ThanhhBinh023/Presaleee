@@ -5,7 +5,7 @@ export interface MeetingAnalysis {
   summary: string;
   technicalSummary: string;
   decisions: string[];
-  actionItems: Array<{ task: string; assignee: string | null; deadline: string | null }>;
+  actionItems: Array<{ task: string; assignee: string | null; deadline: string | null; completed?: boolean }>;
   openQuestions: string[];
   gapAnalysis: { risks: string[]; missingInformation: string[]; followUpQuestions: string[] };
 }

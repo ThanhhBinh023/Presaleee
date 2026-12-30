@@ -44,6 +44,7 @@ declare module 'exceljs' {
     }
 
     interface Worksheet {
+      name: string;
       views: Array<Record<string, any>>;
       columns: Column[];
       lastRow?: Row;
@@ -51,6 +52,8 @@ declare module 'exceljs' {
       mergeCells(range: string): void;
       getCell(address: string): Cell;
       getRow(rowNumber: number): Row;
+      eachRow(callback: (row: Row, rowNumber: number) => void): void;
+      eachRow(opt: { includeEmpty?: boolean }, callback: (row: Row, rowNumber: number) => void): void;
     }
 
     class Workbook {
@@ -60,8 +63,10 @@ declare module 'exceljs' {
       modified: Date;
       xlsx: {
         writeBuffer(): Promise<ArrayBuffer>;
+        load(buffer: Buffer | ArrayBuffer): Promise<Workbook>;
       };
       addWorksheet(name: string, options?: any): Worksheet;
+      eachSheet(callback: (worksheet: Worksheet, id: number) => void): void;
     }
   }
 

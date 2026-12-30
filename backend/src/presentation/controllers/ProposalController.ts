@@ -453,29 +453,57 @@ Yêu cầu từ Presale Consultant / Lead:
 
 HƯỚNG DẪN:
 1. Đóng vai trò là Chuyên gia Tư vấn Presale (Presale Consultant AI) giàu kinh nghiệm.
-2. Trả lời phân tích ngắn gọn, chỉ rõ chỗ sai/thừa nếu có và đưa ra lý do.
-3. Cung cấp ĐOẠN VĂN BẢN ĐỀ XUẤT THAY THẾ (SUGGESTED REPLACEMENT) rõ ràng, súc tích, chuẩn kỹ thuật để người dùng có thể áp dụng trực tiếp vào Proposal bằng 1 click.
-4. Định dạng trả lời:
+2. Trả lời phân tích ngắn gọn trong mục [PHÂN TÍCH] (mọi giải thích, lý do hoặc lời khuyên chỉ đặt ở đây).
+3. TUÂN THỦ CHÍNH XÁC yêu cầu của người dùng trong mục [ĐỀ XUẤT THAY THẾ]:
+   - Nếu người dùng đã chỉ định rõ nội dung cụ thể muốn sửa/đổi thành (ví dụ: "sửa thành X", "đổi thành Y", "thay bằng Z"), BẮT BUỘC giữ NGUYÊN VĂN đúng nội dung đó — TUYỆT ĐỐI KHÔNG tự ý viết thêm, kéo dài hay bổ sung ý mới.
+   - Chỉ viết thêm hoặc mở rộng nội dung khi người dùng yêu cầu rõ ràng (ví dụ: "viết thêm", "mở rộng", "làm chi tiết hơn", "đề xuất bổ sung").
+   - CHỈ cung cấp DUY NHẤT MỘT (1) đoạn văn bản plain text thay thế trực tiếp cho đoạn bôi đen để áp dụng 1-click vào Proposal:
+     + TUYỆT ĐỐI KHÔNG liệt kê nhiều phương án (không viết "Phương án 1", "Phương án 2", "Option 1/2").
+     + TUYỆT ĐỐI KHÔNG dùng markdown (**, *, >, ---, code block) và KHÔNG kèm câu dẫn hay lời khuyên.
+4. Định dạng trả lời bắt buộc:
 [PHÂN TÍCH]
-<nội dung phân tích ngắn gọn>
+<nội dung phân tích và lời khuyên ngắn gọn>
 
 [ĐỀ XUẤT THAY THẾ]
-<đoạn văn bản hoàn chỉnh để thay thế hoặc chèn vào sheet>
+<duy nhất 1 đoạn plain text hoàn chỉnh sẵn sàng dán trực tiếp vào ô dữ liệu>
 `;
         try {
           const generated = await this.llmGateway.generate({
             taskMode: LLMTaskMode.PROPOSAL_BUILDER,
             prompt: fullPrompt,
-            temperature: 0.3,
+            temperature: 0.25,
             maxTokens: 1500
           });
           aiReply = generated;
 
+          const cleanSuggestedReplacement = (raw: string): string => {
+            let cleaned = raw.trim();
+            // Drop trailing horizontal rules or advice/note sections
+            cleaned = cleaned.split(/\n\s*---+\s*\n/)[0].trim();
+            cleaned = cleaned.split(/\n\s*\*?\s*(?:Lời khuyên|Lưu ý|Note|Tip)\b/i)[0].trim();
+            // If model still produced multiple options, keep only the first option's body
+            if (/(?:Phương án|Option)\s*2\b/i.test(cleaned)) {
+              cleaned = cleaned.split(/\n\s*\**\s*(?:Phương án|Option)\s*2\b/i)[0].trim();
+            }
+            const quotedMatch = cleaned.match(/>\s*"([^"]+)"/) || cleaned.match(/^\s*"([^"]+)"\s*$/);
+            if (quotedMatch && quotedMatch[1]?.trim()) {
+              cleaned = quotedMatch[1].trim();
+            } else {
+              cleaned = cleaned
+                .replace(/^.*?(?:Phương án|Option)\s*1[^:\n]*:\s*/is, '')
+                .replace(/^>\s*/gm, '')
+                .replace(/\*\*/g, '')
+                .replace(/^["'`]+|["'`]+$/g, '')
+                .trim();
+            }
+            return cleaned;
+          };
+
           if (generated.includes('[ĐỀ XUẤT THAY THẾ]')) {
             const parts = generated.split('[ĐỀ XUẤT THAY THẾ]');
-            suggestedText = parts[1].trim();
+            suggestedText = cleanSuggestedReplacement(parts[1] || '');
           } else {
-            suggestedText = selectedText ? generated.trim() : '';
+            suggestedText = selectedText ? cleanSuggestedReplacement(generated) : '';
           }
         } catch (llmErr) {
           console.warn('[ProposalController.aiAssist] LLM generation error, using fallback:', llmErr);

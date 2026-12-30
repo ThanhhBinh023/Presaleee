@@ -270,6 +270,7 @@ export const DiscoveryMeetingsTab: React.FC<DiscoveryMeetingsTabProps> = ({
       setMeetings(prev => prev.map(m => m.id === updated.id ? updated : m));
     } catch (err: any) {
       console.error('Failed to toggle action item:', err);
+      toast.error(err?.message || 'Không thể cập nhật trạng thái Action Item.', 'Lỗi cập nhật');
     }
   }
 

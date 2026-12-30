@@ -19,7 +19,7 @@ const app = express();
 app.set('trust proxy', 1);
 
 app.use(cors({ origin: env.frontendUrl, credentials: true }));
-app.use(express.json());
+app.use(express.json({ limit: '10mb' }));
 
 // System healthcheck endpoint
 app.get('/health', (_req: Request, res: Response) => {

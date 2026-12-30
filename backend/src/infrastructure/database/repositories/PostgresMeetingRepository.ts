@@ -31,10 +31,33 @@ export class PostgresMeetingRepository implements IMeetingRepository {
   constructor(private readonly pool: Pool) {}
 
   async create(input: CreateMeetingInput): Promise<Meeting | null> {
+    // Carry forward suggested follow-up questions from the latest inspected meeting of this lead
+    const prevRes = await this.pool.query(
+      `SELECT suggested_followup_questions, open_questions
+       FROM meetings
+       WHERE lead_id = $1 AND status = 'INSPECTED'
+       ORDER BY meeting_date DESC, created_at DESC
+       LIMIT 1;`,
+      [input.leadId]
+    );
+    const prevRow = prevRes.rows[0];
+    const carryForward: string[] = prevRow
+      ? this.parseJsonField<string[]>(prevRow.suggested_followup_questions, []).length > 0
+        ? this.parseJsonField<string[]>(prevRow.suggested_followup_questions, [])
+        : this.parseJsonField<string[]>(prevRow.open_questions, [])
+      : [];
+
     const result = await this.pool.query(
       `INSERT INTO meetings (
-         lead_id, organization_id, created_by, title, meeting_date, attendees, status
-       ) VALUES ($1, $2, $3, $4, $5, $6::jsonb, 'OPEN')
+         lead_id, organization_id, created_by, title, meeting_date, attendees,
+         raw_transcript, source_tool, meeting_order, discussion_topics, status
+       ) VALUES (
+         $1, $2, $3, $4, $5, $6::jsonb,
+         $7, $8,
+         (SELECT COALESCE(MAX(meeting_order), 0) + 1 FROM meetings WHERE lead_id = $1),
+         $9::jsonb,
+         'OPEN'
+       )
        RETURNING *;`,
       [
         input.leadId,
@@ -42,7 +65,10 @@ export class PostgresMeetingRepository implements IMeetingRepository {
         input.createdBy || null,
         input.title,
         input.meetingDate || new Date().toISOString(),
-        JSON.stringify(input.attendees || [])
+        JSON.stringify(input.attendees || []),
+        input.rawTranscript ?? null,
+        input.sourceTool || 'MANUAL',
+        JSON.stringify(carryForward)
       ]
     );
     return this.mapRowToMeeting(result.rows[0]);
@@ -113,6 +139,10 @@ export class PostgresMeetingRepository implements IMeetingRepository {
     scope: MeetingScope,
     analysis: MeetingAnalysis
   ): Promise<Meeting | null> {
+    const decisions = analysis.decisions || [];
+    const followUps = analysis.gapAnalysis?.followUpQuestions?.length
+      ? analysis.gapAnalysis.followUpQuestions
+      : (analysis.openQuestions || []);
     const result = await this.pool.query(
       `UPDATE meetings m
        SET analysis = $3::jsonb,
@@ -121,21 +151,26 @@ export class PostgresMeetingRepository implements IMeetingRepository {
            open_questions = $6::jsonb,
            gap_analysis = $7::jsonb,
            clean_notes = COALESCE(NULLIF(BTRIM($8), ''), m.clean_notes),
+           key_discussion_points = $4::jsonb,
+           clarified_requirements = $4::jsonb,
+           suggested_followup_questions = $9::jsonb,
            analyzed_at = NOW(),
            status = 'INSPECTED',
            updated_at = NOW()
        FROM leads l
-       WHERE m.id = $1 AND l.id = m.lead_id AND l.organization_id = $2 AND m.status = 'OPEN'
+       WHERE m.id = $1 AND l.id = m.lead_id AND l.organization_id = $2
+         AND m.status IN ('OPEN', 'LOCKED', 'INSPECTED', 'REOPENED')
        ${MEETING_RETURNING};`,
       [
         meetingId,
         scope.organizationId,
         JSON.stringify(analysis),
-        JSON.stringify(analysis.decisions || []),
+        JSON.stringify(decisions),
         JSON.stringify(analysis.actionItems || []),
         JSON.stringify(analysis.openQuestions || []),
         JSON.stringify(analysis.gapAnalysis || { risks: [], missingInformation: [], followUpQuestions: [] }),
-        typeof analysis.summary === 'string' ? analysis.summary : ''
+        typeof analysis.summary === 'string' ? analysis.summary : '',
+        JSON.stringify(followUps)
       ]
     );
     return result.rows[0] ? this.mapRowToMeeting(result.rows[0]) : null;
@@ -203,6 +238,12 @@ export class PostgresMeetingRepository implements IMeetingRepository {
 
   private mapRowToMeeting(row: any): Meeting {
     const gapFallback = { risks: [], missingInformation: [], followUpQuestions: [] };
+    const decisions = this.parseJsonField<string[]>(row.decisions, []);
+    const openQuestions = this.parseJsonField<string[]>(row.open_questions, []);
+    const gapAnalysis = this.parseJsonField<Meeting['gapAnalysis']>(row.gap_analysis, gapFallback);
+    const keyDiscussionPoints = this.parseJsonField<string[]>(row.key_discussion_points, []);
+    const clarifiedRequirements = this.parseJsonField<string[]>(row.clarified_requirements, []);
+    const suggestedFollowupQuestions = this.parseJsonField<string[]>(row.suggested_followup_questions, []);
     return {
       id: row.id,
       leadId: row.lead_id,
@@ -214,12 +255,21 @@ export class PostgresMeetingRepository implements IMeetingRepository {
       status: row.status || 'OPEN',
       rawTranscript: row.raw_transcript ?? null,
       cleanNotes: row.clean_notes ?? null,
-      decisions: this.parseJsonField<string[]>(row.decisions, []),
+      decisions,
       actionItems: this.parseJsonField<Meeting['actionItems']>(row.action_items, []),
-      openQuestions: this.parseJsonField<string[]>(row.open_questions, []),
-      gapAnalysis: this.parseJsonField<Meeting['gapAnalysis']>(row.gap_analysis, gapFallback),
+      openQuestions,
+      gapAnalysis,
       analysis: this.parseJsonField<Meeting['analysis']>(row.analysis, {}),
       analyzedAt: row.analyzed_at ?? null,
+      meetingOrder: row.meeting_order ?? 1,
+      sourceTool: row.source_tool ?? 'MANUAL',
+      keyDiscussionPoints: keyDiscussionPoints.length > 0 ? keyDiscussionPoints : decisions,
+      clarifiedRequirements: clarifiedRequirements.length > 0 ? clarifiedRequirements : decisions,
+      suggestedFollowupQuestions:
+        suggestedFollowupQuestions.length > 0
+          ? suggestedFollowupQuestions
+          : (gapAnalysis.followUpQuestions?.length ? gapAnalysis.followUpQuestions : openQuestions),
+      discussionTopics: this.parseJsonField<string[]>(row.discussion_topics, []),
       createdAt: row.created_at,
       updatedAt: row.updated_at
     };

@@ -6,6 +6,8 @@ export interface CreateMeetingInputDTO {
   title?: unknown;
   meetingDate?: unknown;
   attendees?: unknown;
+  rawTranscript?: unknown;
+  sourceTool?: unknown;
 }
 
 /** Validated write payload the use case is allowed to work with. */
@@ -16,6 +18,8 @@ export interface CreateMeetingDTO {
   title: string;
   meetingDate?: string;
   attendees: MeetingAttendee[];
+  rawTranscript?: string | null;
+  sourceTool?: string;
 }
 
 function normalizeAttendees(value: unknown): MeetingAttendee[] {
@@ -42,16 +46,31 @@ function normalizeAttendees(value: unknown): MeetingAttendee[] {
   });
 }
 
-export function parseCreateMeetingInput(input: CreateMeetingInputDTO): Pick<CreateMeetingDTO, 'title' | 'meetingDate' | 'attendees'> {
+export function parseCreateMeetingInput(
+  input: CreateMeetingInputDTO
+): Pick<CreateMeetingDTO, 'title' | 'meetingDate' | 'attendees' | 'rawTranscript' | 'sourceTool'> {
   if (typeof input.title !== 'string' || !input.title.trim() || input.title.trim().length > 255) {
     throw new ValidationError('Meeting title is required and must not exceed 255 characters.');
   }
   if (input.meetingDate !== undefined && (typeof input.meetingDate !== 'string' || Number.isNaN(new Date(input.meetingDate).getTime()))) {
     throw new ValidationError('meetingDate must be a valid date.');
   }
+  let rawTranscript: string | null | undefined = undefined;
+  if (typeof input.rawTranscript === 'string') {
+    const trimmed = input.rawTranscript.trim();
+    if (trimmed.length > 500_000) throw new ValidationError('rawTranscript must not exceed 500,000 characters.');
+    rawTranscript = trimmed || null;
+  }
+  const allowedTools = ['ZOOM', 'GOOGLE_MEET', 'TEAMS', 'FIREFLIES', 'OTTER', 'MANUAL'];
+  const sourceTool =
+    typeof input.sourceTool === 'string' && allowedTools.includes(input.sourceTool.toUpperCase())
+      ? input.sourceTool.toUpperCase()
+      : 'MANUAL';
   return {
     title: input.title.trim(),
     ...(input.meetingDate === undefined ? {} : { meetingDate: new Date(input.meetingDate as string).toISOString() }),
-    attendees: normalizeAttendees(input.attendees)
+    attendees: normalizeAttendees(input.attendees),
+    ...(rawTranscript !== undefined ? { rawTranscript } : {}),
+    sourceTool
   };
 }

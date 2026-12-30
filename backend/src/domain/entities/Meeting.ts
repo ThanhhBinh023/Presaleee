@@ -33,6 +33,12 @@ export interface Meeting {
   gapAnalysis: MeetingAnalysis['gapAnalysis'];
   analysis: MeetingAnalysis | Record<string, never>;
   analyzedAt: string | null;
+  meetingOrder?: number;
+  sourceTool?: string;
+  keyDiscussionPoints?: string[];
+  clarifiedRequirements?: string[];
+  suggestedFollowupQuestions?: string[];
+  discussionTopics?: string[];
   createdAt: string;
   updatedAt: string;
 }

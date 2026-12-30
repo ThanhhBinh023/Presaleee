@@ -7,7 +7,6 @@ import { formatDateTime, initialsOf } from '../utils/format';
 import { AppSidebar } from './workspace/AppSidebar';
 import type {
   AccountSettingsBundle,
-  ExternalIntegrations,
   GlobalSystemUser,
   NotificationEventKey,
   NotificationPreferences,
@@ -20,7 +19,6 @@ import {
   User,
   ShieldCheck,
   Bell,
-  Plug,
   Server,
   Users,
   Cpu,
@@ -33,14 +31,12 @@ import {
   AlertTriangle,
   Copy,
   RefreshCw,
-  Video,
-  Layers,
   MailCheck,
   Upload,
   Trash2
 } from 'lucide-react';
 
-type AccountTab = 'profile' | 'security' | 'notifications' | 'integrations';
+type AccountTab = 'profile' | 'security' | 'notifications';
 type SystemTab = 'system-users' | 'system-ai' | 'system-audit';
 type SettingsTab = AccountTab | SystemTab;
 
@@ -86,7 +82,7 @@ export const SettingsCenter: React.FC = () => {
 
   const [activeTab, setActiveTab] = useState<SettingsTab>(() => {
     const q = readHashQuery().get('tab');
-    if (q && ['profile', 'security', 'notifications', 'integrations', 'system-users', 'system-ai', 'system-audit'].includes(q)) {
+    if (q && ['profile', 'security', 'notifications', 'system-users', 'system-ai', 'system-audit'].includes(q)) {
       return q as SettingsTab;
     }
     return 'profile';
@@ -114,11 +110,9 @@ export const SettingsCenter: React.FC = () => {
   const [disable2faPassword, setDisable2faPassword] = useState('');
   const [working2fa, setWorking2fa] = useState(false);
 
-  // Notifications & Integrations
+  // Notifications
   const [notifPrefs, setNotifPrefs] = useState<NotificationPreferences | null>(null);
   const [savingNotif, setSavingNotif] = useState(false);
-  const [integrations, setIntegrations] = useState<ExternalIntegrations | null>(null);
-  const [savingInteg, setSavingInteg] = useState(false);
 
   // System Admin State
   const [securityPolicy, setSecurityPolicy] = useState<SystemSecurityPolicy | null>(null);
@@ -149,7 +143,6 @@ export const SettingsCenter: React.FC = () => {
       setPhone(data.profile.phone || '');
       setDisplaySignature(data.profile.displaySignature || '');
       setNotifPrefs(data.notifications);
-      setIntegrations(data.integrations);
     } catch (err: any) {
       toast.error(err?.message || 'Không thể tải cấu hình tài khoản.', 'Lỗi Settings');
     } finally {
@@ -392,22 +385,6 @@ export const SettingsCenter: React.FC = () => {
     }
   };
 
-  // Handlers: Integrations
-  const handleSaveIntegrations = async (nextInteg?: ExternalIntegrations) => {
-    const payload = nextInteg || integrations;
-    if (!payload) return;
-    try {
-      setSavingInteg(true);
-      const saved = await settingsService.updateIntegrations(payload);
-      setIntegrations(saved);
-      toast.success('Đã cập nhật liên kết Công cụ ngoài (External Integrations).', 'Integrations');
-    } catch (err: any) {
-      toast.error(err?.message || 'Không thể lưu tích hợp.', 'Lỗi');
-    } finally {
-      setSavingInteg(false);
-    }
-  };
-
   const handleAcceptInvitation = async (invitationId: string) => {
     try {
       const res = await settingsService.acceptInvitation(invitationId);
@@ -496,8 +473,7 @@ export const SettingsCenter: React.FC = () => {
       label: 'Thông báo (Matrix)',
       icon: Bell,
       badge: account?.unreadNotificationCount || undefined
-    },
-    { id: 'integrations', label: 'Tích hợp Công cụ', icon: Plug }
+    }
   ];
 
   const systemTabs: Array<{ id: SettingsTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
@@ -1058,199 +1034,6 @@ export const SettingsCenter: React.FC = () => {
                           </div>
                         ))
                       )}
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              {/* ================================================================
-                  3.4 EXTERNAL INTEGRATIONS
-              ================================================================ */}
-              {activeTab === 'integrations' && integrations && (
-                <div className="bg-white rounded-2xl border border-slate-200 p-6 space-y-6 shadow-2xs">
-                  <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-100">
-                    <div>
-                      <h2 className="text-base font-bold text-slate-900">Tích hợp Công cụ Ngoài (External Integrations)</h2>
-                      <p className="text-xs text-slate-500">
-                        Liên kết tài khoản họp trực tuyến và thiết kế cá nhân để tự động đồng bộ transcript và UI prototype.
-                      </p>
-                    </div>
-                    <button
-                      onClick={() => void handleSaveIntegrations()}
-                      disabled={savingInteg}
-                      className="px-4 py-2 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold disabled:opacity-50 cursor-pointer"
-                    >
-                      {savingInteg ? 'Đang lưu...' : 'Lưu Tất Cả Liên Kết'}
-                    </button>
-                  </div>
-
-                  {/* Online Meeting Platforms */}
-                  <div className="space-y-3">
-                    <h3 className="text-xs font-mono font-bold uppercase text-slate-500 flex items-center gap-1.5">
-                      <Video className="w-4 h-4 text-brand-600" />
-                      <span>Công cụ Họp Trực tuyến (Google Meet, Zoom, Microsoft Teams)</span>
-                    </h3>
-                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                      {(
-                        [
-                          { key: 'googleMeet', label: 'Google Meet' },
-                          { key: 'zoom', label: 'Zoom Meetings' },
-                          { key: 'microsoftTeams', label: 'Microsoft Teams' }
-                        ] as const
-                      ).map((platform) => {
-                        const cfg = integrations[platform.key];
-                        return (
-                          <div key={platform.key} className="rounded-xl border border-slate-200 p-4 space-y-3 bg-slate-50/50">
-                            <div className="flex items-center justify-between">
-                              <span className="font-bold text-sm text-slate-900">{platform.label}</span>
-                              <span
-                                className={`px-2 py-0.5 rounded-full text-[10px] font-mono font-bold ${
-                                  cfg.connected ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-600'
-                                }`}
-                              >
-                                {cfg.connected ? 'CONNECTED' : 'DISCONNECTED'}
-                              </span>
-                            </div>
-                            <input
-                              type="email"
-                              value={cfg.accountEmail}
-                              onChange={(e) =>
-                                setIntegrations({
-                                  ...integrations,
-                                  [platform.key]: { ...cfg, accountEmail: e.target.value }
-                                })
-                              }
-                              placeholder="Email tài khoản liên kết..."
-                              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs"
-                            />
-                            <label className="flex items-center gap-2 text-[11px] text-slate-600 cursor-pointer">
-                              <input
-                                type="checkbox"
-                                checked={cfg.autoExtractTranscript}
-                                onChange={(e) =>
-                                  setIntegrations({
-                                    ...integrations,
-                                    [platform.key]: { ...cfg, autoExtractTranscript: e.target.checked }
-                                  })
-                                }
-                              />
-                              <span>Tự động rút trích ghi âm / transcript cho AI Intake</span>
-                            </label>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                const nextConnected = !cfg.connected;
-                                const nextEmail = cfg.accountEmail.trim() || (platform.key === 'googleMeet' && account?.profile.email ? account.profile.email : '');
-                                const next = {
-                                  ...integrations,
-                                  [platform.key]: {
-                                    ...cfg,
-                                    accountEmail: nextEmail,
-                                    connected: nextConnected,
-                                    connectedAt: nextConnected ? new Date().toISOString() : null
-                                  }
-                                };
-                                setIntegrations(next);
-                                void handleSaveIntegrations(next);
-                              }}
-                              className={`w-full py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
-                                cfg.connected
-                                  ? 'border border-rose-300 bg-white text-rose-600 hover:bg-rose-50'
-                                  : 'bg-slate-900 text-white hover:bg-slate-800'
-                              }`}
-                            >
-                              {cfg.connected ? 'Ngắt kết nối' : 'Kết nối tài khoản'}
-                            </button>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  {/* UI/UX Design Tool: Figma */}
-                  <div className="space-y-3 pt-2 border-t border-slate-100">
-                    <h3 className="text-xs font-mono font-bold uppercase text-slate-500 flex items-center gap-1.5">
-                      <Layers className="w-4 h-4 text-purple-600" />
-                      <span>Công cụ Thiết kế (UI/UX Tools - Figma)</span>
-                    </h3>
-                    <div className="rounded-xl border border-slate-200 p-4 bg-slate-50/50 space-y-3">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div>
-                          <div className="font-bold text-sm text-slate-900">Figma Workspace Integration</div>
-                          <div className="text-xs text-slate-500">
-                            Chuyển đổi yêu cầu từ AI UI Design Brief thành khung Wireframe hoặc đồng bộ Prototype ngược lại Proposal.
-                          </div>
-                        </div>
-                        <span
-                          className={`px-2.5 py-1 rounded-full text-[10px] font-mono font-bold ${
-                            integrations.figma.connected ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-600'
-                          }`}
-                        >
-                          {integrations.figma.connected ? 'CONNECTED' : 'DISCONNECTED'}
-                        </span>
-                      </div>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        <input
-                          value={integrations.figma.workspaceName}
-                          onChange={(e) =>
-                            setIntegrations({
-                              ...integrations,
-                              figma: { ...integrations.figma, workspaceName: e.target.value }
-                            })
-                          }
-                          placeholder="Figma Team / Workspace Name"
-                          className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
-                        />
-                        <input
-                          value={integrations.figma.accountHandle}
-                          onChange={(e) =>
-                            setIntegrations({
-                              ...integrations,
-                              figma: { ...integrations.figma, accountHandle: e.target.value }
-                            })
-                          }
-                          placeholder="Figma Account Email / Handle"
-                          className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
-                        />
-                      </div>
-                      <div className="flex flex-wrap items-center justify-between gap-3">
-                        <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={integrations.figma.syncDesignBriefToWireframe}
-                            onChange={(e) =>
-                              setIntegrations({
-                                ...integrations,
-                                figma: { ...integrations.figma, syncDesignBriefToWireframe: e.target.checked }
-                              })
-                            }
-                          />
-                          <span>Tự động đồng bộ AI UI Design Brief sang Wireframe &amp; Proposal Prototype</span>
-                        </label>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const nextConnected = !integrations.figma.connected;
-                            const next = {
-                              ...integrations,
-                              figma: {
-                                ...integrations.figma,
-                                connected: nextConnected,
-                                connectedAt: nextConnected ? new Date().toISOString() : null
-                              }
-                            };
-                            setIntegrations(next);
-                            void handleSaveIntegrations(next);
-                          }}
-                          className={`px-4 py-2 rounded-lg text-xs font-bold cursor-pointer ${
-                            integrations.figma.connected
-                              ? 'border border-rose-300 bg-white text-rose-600 hover:bg-rose-50'
-                              : 'bg-purple-700 text-white hover:bg-purple-800'
-                          }`}
-                        >
-                          {integrations.figma.connected ? 'Ngắt kết nối Figma' : 'Liên kết Figma'}
-                        </button>
-                      </div>
                     </div>
                   </div>
                 </div>

@@ -66,7 +66,9 @@ export class UpdateProposalUseCase {
     }
     if (dto.status !== undefined) {
       const privilegedTransitions: Proposal['status'][] = ['APPROVED', 'REJECTED', 'SENT_TO_CLIENT', 'ACCEPTED'];
-      if (privilegedTransitions.includes(dto.status)) {
+      const isSalesSendingApproved =
+        dto.actorRole === 'SALES_REP' && existing.status === 'APPROVED' && dto.status === 'SENT_TO_CLIENT';
+      if (privilegedTransitions.includes(dto.status) && !isSalesSendingApproved) {
         if (dto.actorRole === 'SALES_REP') {
           throw new ForbiddenError('Đại diện kinh doanh (SALES_REP) không có thẩm quyền phê duyệt hồ sơ đề xuất. Quyền này thuộc về Trưởng dự án (PRESALE_LEAD).');
         }

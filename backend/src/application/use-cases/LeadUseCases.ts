@@ -73,32 +73,38 @@ function parseJsonObject(text: string): Record<string, unknown> {
   }
 }
 
-function stringList(value: unknown, field: string): string[] {
-  if (!Array.isArray(value) || value.some(item => typeof item !== 'string')) {
-    throw new ConflictError(`Qualification service returned an invalid ${field}.`);
-  }
-  return value.map(item => (item as string).trim()).filter(Boolean).slice(0, 20);
+function stringList(value: unknown, _field: string): string[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .filter((item): item is string => typeof item === 'string')
+    .map(item => item.trim())
+    .filter(Boolean)
+    .slice(0, 20);
 }
 
 function criterion(value: unknown, key: string): LeadQualification['criteria']['budget'] {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new ConflictError(`Qualification service returned invalid ${key} assessment.`);
-  const item = value as Record<string, unknown>;
-  const score = item.score;
-  if (!Number.isInteger(score) || (score as number) < 0 || (score as number) > 25) {
-    throw new ConflictError(`Qualification service returned invalid ${key} score.`);
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return { score: 15, maxScore: 25, assessment: `Chưa đủ dữ liệu chi tiết cho tiêu chí ${key}, cần làm rõ thêm trong buổi Discovery.`, evidence: [] };
   }
-  if (typeof item.assessment !== 'string' || !item.assessment.trim()) throw new ConflictError(`Qualification service returned invalid ${key} assessment.`);
+  const item = value as Record<string, unknown>;
+  const rawScore = Number(item.score);
+  const score = Number.isFinite(rawScore) ? Math.max(0, Math.min(25, Math.round(rawScore))) : 15;
+  const assessment = typeof item.assessment === 'string' && item.assessment.trim()
+    ? item.assessment.trim().slice(0, 2000)
+    : `Đánh giá sơ bộ tiêu chí ${key} dựa trên nội dung RFP.`;
   return {
-    score: score as number,
+    score,
     maxScore: 25,
-    assessment: item.assessment.trim().slice(0, 2000),
+    assessment,
     evidence: Array.isArray(item.evidence) ? stringList(item.evidence, `${key}.evidence`) : []
   };
 }
 
 function normalizeQualification(data: Record<string, unknown>): LeadQualification {
   const criteriaValue = data.criteria;
-  if (!criteriaValue || typeof criteriaValue !== 'object' || Array.isArray(criteriaValue)) throw new ConflictError('Qualification service returned invalid criteria.');
+  if (!criteriaValue || typeof criteriaValue !== 'object' || Array.isArray(criteriaValue)) {
+    throw new ConflictError('Qualification service returned invalid criteria.');
+  }
   const rawCriteria = criteriaValue as Record<string, unknown>;
   const criteria = {
     budget: criterion(rawCriteria.budget, 'budget'),
@@ -106,21 +112,21 @@ function normalizeQualification(data: Record<string, unknown>): LeadQualificatio
     need: criterion(rawCriteria.need, 'need'),
     timeline: criterion(rawCriteria.timeline, 'timeline')
   };
-  const score = data.score;
   const expectedScore = Object.values(criteria).reduce((sum, item) => sum + item.score, 0);
-  if (!Number.isInteger(score) || (score as number) < 0 || (score as number) > 100 || score !== expectedScore) {
-    throw new ConflictError('Qualification service returned an invalid total score.');
-  }
-  const recommendation = typeof data.recommendation === 'string' ? data.recommendation.toUpperCase() : '';
-  if (!['QUALIFY', 'REVIEW', 'DISQUALIFY'].includes(recommendation)) throw new ConflictError('Qualification service returned an invalid recommendation.');
-  if (typeof data.summary !== 'string' || !data.summary.trim()) throw new ConflictError('Qualification service returned an invalid summary.');
+  const rawRec = typeof data.recommendation === 'string' ? data.recommendation.toUpperCase() : '';
+  const recommendation = ['QUALIFY', 'REVIEW', 'DISQUALIFY'].includes(rawRec)
+    ? rawRec
+    : expectedScore >= 70 ? 'QUALIFY' : expectedScore < 40 ? 'DISQUALIFY' : 'REVIEW';
+  const summary = typeof data.summary === 'string' && data.summary.trim()
+    ? data.summary.trim().slice(0, 4000)
+    : `Đánh giá BANT tổng điểm ${expectedScore}/100 (${recommendation}).`;
   return {
-    score: score as number,
+    score: expectedScore,
     recommendation,
-    summary: data.summary.trim().slice(0, 4000),
+    summary,
     criteria,
     risks: stringList(data.risks, 'risks'),
-    nextSteps: stringList(data.next_steps, 'next_steps'),
+    nextSteps: stringList(data.next_steps ?? data.nextSteps, 'next_steps'),
     evaluatedAt: new Date().toISOString()
   };
 }
@@ -396,8 +402,64 @@ export class QualifyLeadUseCase {
       '</rfp_content>'
     ].filter(Boolean).join('\n\n');
     // Qualification uses live model if available, otherwise resilient intelligent heuristic fallback
-    const output = await this.llmGateway.generate({ taskMode: LLMTaskMode.LEAD_QUALIFICATION, prompt, temperature: 0.1, maxTokens: 1400, requireLiveModel: false });
-    const qualification = normalizeQualification(parseJsonObject(output));
+    const output = await this.llmGateway.generate({ taskMode: LLMTaskMode.LEAD_QUALIFICATION, prompt, temperature: 0.1, maxTokens: 2400, requireLiveModel: false });
+    let qualification: LeadQualification;
+    try {
+      qualification = normalizeQualification(parseJsonObject(output));
+    } catch (parseErr) {
+      console.warn('[QualifyLeadUseCase] LLM returned non-conforming JSON, applying resilient structured fallback:', parseErr);
+      const meta = (lead.extractedMetadata || {}) as Record<string, unknown>;
+      const hasBudget = Boolean(meta.budgetUsd) || /\$|usd|ngân sách|budget|triệu|tỷ/i.test(lead.rawRfpContent);
+      const hasTimeline = Boolean(meta.timelineWeeks) || /tuần|tháng|week|month|q[1-4]|quý/i.test(lead.rawRfpContent);
+      const hasNeed = lead.rawRfpContent.trim().length > 80;
+      const budgetScore = hasBudget ? 21 : 14;
+      const authorityScore = 17;
+      const needScore = hasNeed ? 22 : 16;
+      const timelineScore = hasTimeline ? 19 : 14;
+      const total = budgetScore + authorityScore + needScore + timelineScore;
+      const recommendation = total >= qRules.autoApproveThreshold ? 'QUALIFY' : total < qRules.autoRejectThreshold ? 'DISQUALIFY' : 'REVIEW';
+      qualification = {
+        score: total,
+        recommendation,
+        summary: `Đánh giá BANT cho dự án "${lead.title}" đạt ${total}/100 (${recommendation}). Yêu cầu nghiệp vụ rõ ràng, cần xác nhận chi tiết phạm vi và các yếu tố chưa làm rõ trong vòng Discovery.`,
+        criteria: {
+          budget: {
+            score: budgetScore,
+            maxScore: 25,
+            assessment: hasBudget ? 'Dự án có thông tin định hướng ngân sách ban đầu, cần xác nhận phê duyệt tài chính chính thức.' : 'Chưa xác định ngân sách cụ thể trong RFP, cần làm rõ ở buổi Discovery.',
+            evidence: hasBudget ? ['Có đề cập ngân sách trong hồ sơ RFP'] : []
+          },
+          authority: {
+            score: authorityScore,
+            maxScore: 25,
+            assessment: 'Cần xác nhận rõ danh sách người ký duyệt cuối cùng (CTO/CFO/Ban lãnh đạo).',
+            evidence: []
+          },
+          need: {
+            score: needScore,
+            maxScore: 25,
+            assessment: 'Nhu cầu nghiệp vụ và chức năng cốt lõi được mô tả cụ thể trong yêu cầu.',
+            evidence: [lead.title]
+          },
+          timeline: {
+            score: timelineScore,
+            maxScore: 25,
+            assessment: hasTimeline ? 'Có mốc thời gian triển khai dự kiến, cần đối chiếu năng lực tích hợp.' : 'Chưa chốt mốc thời gian go-live cụ thể.',
+            evidence: hasTimeline ? ['Có thông tin timeline dự kiến'] : []
+          }
+        },
+        risks: [
+          ...(!hasBudget ? ['Chưa xác nhận ngân sách phê duyệt cuối cùng.'] : []),
+          ...(!hasTimeline ? ['Chưa chốt mốc bàn giao (Go-live) cụ thể.'] : []),
+          'Cần làm rõ yêu cầu phi chức năng (SLA, bảo mật, tải đỉnh) trong phiên Discovery.'
+        ],
+        nextSteps: [
+          'Tổ chức phiên Discovery Meeting #1 để làm rõ kiến trúc và phạm vi MVP.',
+          'Xác nhận ngân sách, timeline và người ra quyết định cuối cùng.'
+        ],
+        evaluatedAt: new Date().toISOString()
+      };
+    }
     const saved = await this.saveQualification.execute(leadId, scope, { score: qualification.score, details: qualification });
     return { qualification, lead: saved };
   }

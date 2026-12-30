@@ -235,8 +235,11 @@ export const ProposalStudioTab: React.FC<ProposalStudioTabProps> = ({
     }
   }
 
-  // Handle Lifecycle Transition (DRAFT -> IN_REVIEW -> APPROVED / REJECTED)
-  async function handleUpdateStatus(newStatus: 'DRAFT' | 'IN_REVIEW' | 'APPROVED' | 'REJECTED', reviewNotes?: string) {
+  // Handle Lifecycle Transition (DRAFT -> IN_REVIEW -> APPROVED -> SENT_TO_CLIENT -> ACCEPTED / REJECTED)
+  async function handleUpdateStatus(
+    newStatus: 'DRAFT' | 'IN_REVIEW' | 'APPROVED' | 'SENT_TO_CLIENT' | 'ACCEPTED' | 'REJECTED',
+    reviewNotes?: string
+  ) {
     if (!proposal) return;
 
     try {
@@ -517,6 +520,16 @@ ${uiBrief.interaction_flow}
       }
     }
 
+    // Immediately reflect updated sheet data in UI state before persisting
+    setProposal(prev => {
+      if (!prev) return null;
+      return {
+        ...prev,
+        sheets: prev.sheets.map(s =>
+          s.sheetName === activeSheetName ? { ...s, sheetData: data } : s
+        )
+      };
+    });
     setJsonText(JSON.stringify(data, null, 2));
     await handleSaveCurrentSheet(data);
     setSelectedText('');
@@ -626,22 +639,68 @@ ${uiBrief.interaction_flow}
             {/* Status-based Approval & Submit Lifecycle */}
             {/* 1. APPROVED State */}
             {proposalData.status === 'APPROVED' && (
-              <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-50 text-emerald-800 border border-emerald-300 text-xs font-semibold">
-                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                <span>Proposal Đã Phê Duyệt</span>
+              <div className="flex items-center gap-2">
+                <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-50 text-emerald-800 border border-emerald-300 text-xs font-semibold">
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                  <span>Proposal Đã Phê Duyệt</span>
+                </span>
+                {canPrivilege && (
+                  <button
+                    onClick={() => handleUpdateStatus('SENT_TO_CLIENT')}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold shadow-xs cursor-pointer"
+                    title="Chuyển trạng thái hồ sơ sang Đã Gửi Khách Hàng (SENT_TO_CLIENT)"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                    <span>Gửi Khách Hàng</span>
+                  </button>
+                )}
+              </div>
+            )}
+
+            {/* 1b. SENT_TO_CLIENT State */}
+            {proposalData.status === 'SENT_TO_CLIENT' && (
+              <div className="flex items-center gap-2">
+                <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-50 text-indigo-800 border border-indigo-200 text-xs font-semibold">
+                  <Send className="w-3.5 h-3.5 text-indigo-600" />
+                  <span>Đã Gửi Khách Hàng</span>
+                </span>
+                {canPrivilege && (
+                  <button
+                    onClick={() => handleUpdateStatus('ACCEPTED')}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shadow-xs cursor-pointer"
+                  >
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    <span>Chốt Thành Công (ACCEPTED)</span>
+                  </button>
+                )}
+              </div>
+            )}
+
+            {/* 1c. ACCEPTED State */}
+            {proposalData.status === 'ACCEPTED' && (
+              <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-100 text-emerald-900 border border-emerald-300 text-xs font-semibold">
+                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700" />
+                <span>Khách Hàng Đã Chấp Nhận</span>
               </span>
             )}
 
-            {/* 2. DRAFT State - HIDE for Presale Lead */}
-            {proposalData.status === 'DRAFT' && !canPrivilege && !isSalesRep && !isViewer && (
-              <button
-                onClick={() => handleUpdateStatus('IN_REVIEW')}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold shadow-xs cursor-pointer"
-                title="Gửi hồ sơ lên Presale Lead để phê duyệt (Submit for Review)"
-              >
-                <Send className="w-3.5 h-3.5" />
-                <span>Submit for Review</span>
-              </button>
+            {/* 2. DRAFT State: Consultant submits for review; Lead only reads until IN_REVIEW */}
+            {proposalData.status === 'DRAFT' && (
+              !canPrivilege && !isSalesRep && !isViewer ? (
+                <button
+                  onClick={() => handleUpdateStatus('IN_REVIEW')}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold shadow-xs cursor-pointer"
+                  title="Gửi hồ sơ lên Presale Lead để phê duyệt (Submit for Review)"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  <span>Submit for Review</span>
+                </button>
+              ) : canPrivilege ? (
+                <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 text-slate-600 border border-slate-200 text-xs font-semibold">
+                  <Clock className="w-3.5 h-3.5 text-slate-500" />
+                  <span>Đang soạn thảo (Chờ Consultant gửi duyệt)</span>
+                </span>
+              ) : null
             )}
 
             {/* 3. IN_REVIEW State */}
@@ -672,7 +731,7 @@ ${uiBrief.interaction_flow}
               )
             )}
 
-            {/* 4. REJECTED State - HIDE Gửi Duyệt Lại for Presale Lead */}
+            {/* 4. REJECTED State: Only Consultant edits and re-submits */}
             {proposalData.status === 'REJECTED' && (
               <div className="flex items-center gap-2">
                 <span className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-rose-50 text-rose-800 border border-rose-200 text-xs font-semibold">
@@ -912,15 +971,23 @@ ${uiBrief.interaction_flow}
                   </button>
                 </div>
 
-                {isViewer || ((proposalData.status === 'APPROVED' || proposalData.status === 'SENT_TO_CLIENT') && !canPrivilege) ? (
+                {isViewer || isSalesRep || canPrivilege || !['DRAFT', 'REJECTED'].includes(proposalData.status) ? (
                   <span 
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 text-slate-500 border border-slate-200 text-xs font-mono font-semibold" 
-                    title={proposalData.status === 'APPROVED' || proposalData.status === 'SENT_TO_CLIENT' 
-                      ? "Dự án đã được duyệt hoàn thành. Chỉ Presale Lead mới có quyền điều chỉnh." 
-                      : "Chế độ chỉ đọc"}
+                    title={canPrivilege
+                      ? "Presale Lead chỉ đọc và phê duyệt hồ sơ."
+                      : !['DRAFT', 'REJECTED'].includes(proposalData.status)
+                        ? "Hồ sơ đang chờ duyệt hoặc đã phê duyệt, không thể chỉnh sửa."
+                        : "Chế độ chỉ đọc"}
                   >
                     <Lock className="w-3.5 h-3.5 text-slate-400" />
-                    <span>{proposalData.status === 'APPROVED' || proposalData.status === 'SENT_TO_CLIENT' ? 'Khóa (Đã duyệt)' : 'Chỉ đọc'}</span>
+                    <span>
+                      {canPrivilege
+                        ? 'Lead (Chỉ đọc & Duyệt)'
+                        : !['DRAFT', 'REJECTED'].includes(proposalData.status)
+                          ? 'Khóa'
+                          : 'Chỉ đọc'}
+                    </span>
                   </span>
                 ) : (
                   <button
@@ -1010,12 +1077,22 @@ ${uiBrief.interaction_flow}
                       </div>
                       <textarea
                         rows={6}
-                        defaultValue={activeSheet.sheetData?.executiveSummary || ''}
+                        value={activeSheet.sheetData?.executiveSummary || ''}
                         onSelect={(e) => handleCaptureSelection('executiveSummary', e)}
                         onMouseUp={(e) => handleCaptureSelection('executiveSummary', e)}
                         onChange={(e) => {
-                          activeSheet.sheetData.executiveSummary = e.target.value;
-                          setJsonText(JSON.stringify(activeSheet.sheetData, null, 2));
+                          const nextVal = e.target.value;
+                          const nextData = { ...activeSheet.sheetData, executiveSummary: nextVal };
+                          setProposal(prev => {
+                            if (!prev) return null;
+                            return {
+                              ...prev,
+                              sheets: prev.sheets.map(s =>
+                                s.sheetName === activeSheetName ? { ...s, sheetData: nextData } : s
+                              )
+                            };
+                          });
+                          setJsonText(JSON.stringify(nextData, null, 2));
                         }}
                         className="w-full text-xs font-sans text-slate-800 p-3.5 rounded-xl border border-slate-200 focus:outline-none focus:border-brand-500 bg-slate-50/50 leading-relaxed"
                       />

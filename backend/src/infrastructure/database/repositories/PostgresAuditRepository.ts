@@ -39,19 +39,37 @@ export class PostgresAuditRepository implements IAuditRepository {
   }
 
   async list(filters: ListAuditFilters): Promise<{ entries: AuditLogEntry[]; total: number }> {
+    const escapeLike = (v: string) => `%${v.replace(/[\\%_]/g, '\\$&')}%`;
     const conditions = ['a.organization_id = $1'];
     const values: unknown[] = [filters.organizationId];
-    if (filters.action) { values.push(filters.action); conditions.push(`a.action = $${values.length}`); }
-    if (filters.entityType) { values.push(filters.entityType); conditions.push(`a.entity_type = $${values.length}`); }
-    if (filters.entityId) { values.push(filters.entityId); conditions.push(`a.entity_id = $${values.length}`); }
-    if (filters.actorId) { values.push(filters.actorId); conditions.push(`a.user_id = $${values.length}`); }
-    if (filters.resultStatus) { values.push(filters.resultStatus); conditions.push(`a.result_status = $${values.length}`); }
+    if (filters.action) {
+      values.push(escapeLike(filters.action));
+      conditions.push(`a.action ILIKE $${values.length} ESCAPE '\\'`);
+    }
+    if (filters.entityType) {
+      values.push(escapeLike(filters.entityType));
+      conditions.push(`a.entity_type ILIKE $${values.length} ESCAPE '\\'`);
+    }
+    if (filters.entityId) {
+      values.push(escapeLike(filters.entityId));
+      conditions.push(`COALESCE(a.entity_id::text, '') ILIKE $${values.length} ESCAPE '\\'`);
+    }
+    if (filters.actorId) {
+      values.push(escapeLike(filters.actorId));
+      conditions.push(
+        `(COALESCE(a.user_id::text, '') ILIKE $${values.length} ESCAPE '\\' OR COALESCE(u.full_name, '') ILIKE $${values.length} ESCAPE '\\' OR COALESCE(u.email, '') ILIKE $${values.length} ESCAPE '\\')`
+      );
+    }
+    if (filters.resultStatus) {
+      values.push(filters.resultStatus);
+      conditions.push(`UPPER(COALESCE(a.result_status, 'SUCCESS')) = UPPER($${values.length})`);
+    }
     if (filters.from) { values.push(filters.from); conditions.push(`a.created_at >= $${values.length}::timestamptz`); }
     if (filters.to) { values.push(filters.to); conditions.push(`a.created_at <= $${values.length}::timestamptz`); }
     const where = conditions.join(' AND ');
 
     const count = await this.pool.query<{ count: string }>(
-      `SELECT COUNT(*) AS count FROM audit_logs a WHERE ${where};`,
+      `SELECT COUNT(*) AS count FROM audit_logs a LEFT JOIN users u ON u.id = a.user_id WHERE ${where};`,
       values
     );
     const total = Number.parseInt(count.rows[0]?.count || '0', 10);

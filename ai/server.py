@@ -58,9 +58,10 @@ ADAPTER_PATH = os.getenv("ADAPTER_PATH", _default_adapter)
 llm_model = None
 tokenizer = None
 local_llm_attempted = False
+last_llm_error = None
 
 def get_local_llm():
-    global llm_model, tokenizer, local_llm_attempted
+    global llm_model, tokenizer, local_llm_attempted, last_llm_error
     if local_llm_attempted:
         return llm_model, tokenizer
     local_llm_attempted = True
@@ -93,9 +94,11 @@ def get_local_llm():
         )
         llm_model = PeftModel.from_pretrained(base_model, ADAPTER_PATH)
         llm_model.eval()
+        last_llm_error = None
         print(f"[OK] Qwen LLM ready on device: {device}!")
         return llm_model, tokenizer
     except Exception as e:
+        last_llm_error = str(e)
         print(f"[WARN] Failed to load local Qwen model: {e}. Falling back to Gemini Cloud LLM.")
         return None, None
 
@@ -150,6 +153,7 @@ def health():
         "status": "ok",
         "service": "presaleee-ai-engine",
         "qwen_loaded": llm_model is not None,
+        "qwen_error": last_llm_error,
         "adapter_path": ADAPTER_PATH,
         "gemini_available": gemini_client is not None
     }

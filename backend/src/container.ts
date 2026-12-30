@@ -37,8 +37,10 @@ import {
   LogoutUseCase,
   GetCurrentUserUseCase,
   ForgotPasswordUseCase,
-  ResetPasswordUseCase
+  ResetPasswordUseCase,
+  GoogleOAuthLoginUseCase
 } from './application/use-cases/AuthUseCases.js';
+import { GoogleOAuthService } from './application/services/GoogleOAuthService.js';
 import { PostgresLeadRepository } from './infrastructure/database/repositories/PostgresLeadRepository.js';
 import {
   CreateLeadUseCase,
@@ -250,6 +252,8 @@ export function createContainer(): ServiceContainer {
     dbPool,
     auditRepository
   );
+  const googleOAuthService = new GoogleOAuthService();
+  const googleOAuthLoginUseCase = new GoogleOAuthLoginUseCase(authRepository, userRepository, auditRepository);
   const authController = new AuthController(
     loginUseCase,
     refreshSessionUseCase,
@@ -259,7 +263,9 @@ export function createContainer(): ServiceContainer {
     resetPasswordUseCase,
     registerUseCase,
     authRepository,
-    dbPool
+    dbPool,
+    googleOAuthService,
+    googleOAuthLoginUseCase
   );
   const dashboardController = new DashboardController(
     new GetDashboardOverviewUseCase(dashboardRepository),

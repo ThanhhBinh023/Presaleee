@@ -12,7 +12,7 @@
     "test:e2e:directory": "node api_test/g3_g4_directory.e2e.mjs",
     "test:e2e:pricing-leads": "node api_test/g5_g6_pricing_and_leads.e2e.mjs",
     "build": "tsc",
-    "start": "node dist/index.js",
+    "start": "tsx src/index.ts",
     "test:e2e:meetings-proposals": "node api_test/g7_g8_meetings_and_proposals.e2e.mjs",
     "test:e2e:portal": "node api_test/g9_g10_portal.e2e.mjs",
     "test:e2e:knowledge-rag": "node api_test/g11_g12_knowledge_rag.e2e.mjs",
@@ -28,14 +28,14 @@
     "exceljs": "^4.4.0",
     "express": "^4.21.2",
     "pdfmake": "^0.3.14",
-    "pg": "^8.13.1"
+    "pg": "^8.13.1",
+    "tsx": "^4.19.2"
   },
   "devDependencies": {
     "@types/cors": "^2.8.17",
     "@types/express": "^5.0.0",
     "@types/node": "^22.13.1",
     "@types/pg": "^8.11.11",
-    "tsx": "^4.19.2",
     "typescript": "^5.7.3"
   }
 }

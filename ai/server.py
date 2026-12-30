@@ -68,16 +68,18 @@ else:
     print("[WARN] Warning: GEMINI_API_KEY is not set.")
 
 # 2. Khởi tạo LLM Engine (Hỗ trợ Local Qwen LoRA và Gemini Cloud LLM fallback)
-BASE_MODEL_NAME = "Qwen/Qwen1.5-4B-Chat"
-ADAPTER_PATH = "./ai/qwen_presale_adapter_v2" if os.path.isdir("./ai/qwen_presale_adapter_v2") else "./qwen_presale_adapter_v2"
+BASE_MODEL_NAME = os.getenv("BASE_MODEL_NAME", "Qwen/Qwen1.5-4B-Chat")
+_default_adapter = "./ai/qwen_presale_adapter_v2" if os.path.isdir("./ai/qwen_presale_adapter_v2") else "./qwen_presale_adapter_v2"
+ADAPTER_PATH = os.getenv("ADAPTER_PATH", _default_adapter)
 llm_model = None
 tokenizer = None
 local_llm_attempted = False
 _model_load_lock = threading.Lock()
 _local_inference_semaphore = threading.Semaphore(1)
+last_llm_error = None
 
 def get_local_llm():
-    global llm_model, tokenizer, local_llm_attempted
+    global llm_model, tokenizer, local_llm_attempted, last_llm_error
     if local_llm_attempted:
         return llm_model, tokenizer
 
@@ -102,22 +104,25 @@ def get_local_llm():
             from peft import PeftModel
 
             print("Loading Qwen1.5-4B LoRA adapter...")
-            loaded_tokenizer = AutoTokenizer.from_pretrained(ADAPTER_PATH)
+            loaded_tokenizer = AutoTokenizer.from_pretrained(ADAPTER_PATH, trust_remote_code=True)
             device = "mps" if torch.backends.mps.is_available() else ("cuda" if torch.cuda.is_available() else "cpu")
             dtype = torch.float16 if device != "cpu" else torch.float32
 
             base_model = AutoModelForCausalLM.from_pretrained(
                 BASE_MODEL_NAME,
                 torch_dtype=dtype,
-                device_map={"": device}
+                device_map={"": device},
+                trust_remote_code=True
             )
             loaded_model = PeftModel.from_pretrained(base_model, ADAPTER_PATH)
             loaded_model.eval()
             tokenizer = loaded_tokenizer
             llm_model = loaded_model
+            last_llm_error = None
             print(f"[OK] Qwen LLM ready on device: {device}!")
             return llm_model, tokenizer
         except Exception as e:
+            last_llm_error = str(e)
             print(f"[WARN] Failed to load local Qwen model: {e}. Falling back to Gemini Cloud LLM.")
             return None, None
 
@@ -181,6 +186,9 @@ def health():
     return {
         "status": "ok",
         "service": "presaleee-ai-engine",
+        "qwen_loaded": llm_model is not None,
+        "qwen_error": last_llm_error,
+        "adapter_path": ADAPTER_PATH,
         "gemini_available": gemini_client is not None
     }
 
@@ -330,7 +338,10 @@ def generate_endpoint(req: GenerateRequest):
 
 if __name__ == "__main__":
     import uvicorn
-    host = os.getenv("AI_HOST", "127.0.0.1")
+    host = os.getenv("AI_HOST", "0.0.0.0")
     port = int(os.getenv("AI_PORT") or os.getenv("PORT") or "8000")
+    if os.getenv("PRELOAD_LLM", "false").lower() == "true":
+        print("[INFO] PRELOAD_LLM=true — loading Qwen1.5-4B LoRA before starting server...")
+        get_local_llm()
     print(f"[OK] Starting Presaleee AI Engine on {host}:{port}...")
     uvicorn.run(app, host=host, port=port, log_level="info")

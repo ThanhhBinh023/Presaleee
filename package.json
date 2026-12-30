@@ -15,6 +15,7 @@
     "dev:all": "concurrently -n \"AI,BE,FE\" -c \"magenta,green,cyan\" \"npm run dev:ai\" \"npm run dev:backend\" \"npm run dev:frontend\"",
     "db:setup": "npm run db:setup --workspace=backend",
     "build": "npm run build --workspaces --if-present",
+    "start": "npm run start --workspace=backend",
     "build:frontend": "npm run build --workspace=frontend",
     "build:backend": "npm run build --workspace=backend",
     "lint": "npm run lint:frontend",

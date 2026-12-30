@@ -20,6 +20,9 @@ export interface AppConfig {
   supabaseUrl: string;
   supabaseAnonKey: string;
   googleClientId: string;
+  googleOAuthClientId: string;
+  googleOAuthClientSecret: string;
+  googleOAuthRedirectUri: string;
 }
 
 const cookieSameSite = (process.env.AUTH_COOKIE_SAME_SITE || 'lax').toLowerCase();
@@ -46,10 +49,15 @@ export const env: AppConfig = {
   jwtAccessSecret,
   authCookieSecure: process.env.AUTH_COOKIE_SECURE === 'true',
   authCookieSameSite: cookieSameSite as AppConfig['authCookieSameSite'],
-  frontendUrl: process.env.FRONTEND_URL || 'http://localhost:5173',
+  frontendUrl: process.env.FRONTEND_URL || process.env.RENDER_EXTERNAL_URL || 'http://localhost:5173',
   passwordResetTokenTtlMinutes,
   supabaseUrl: (process.env.SUPABASE_URL || '').replace(/\/$/, ''),
   supabaseAnonKey: process.env.SUPABASE_ANON_KEY || '',
-  googleClientId: process.env.GOOGLE_CLIENT_ID || ''
+  googleClientId: process.env.GOOGLE_CLIENT_ID || '',
+  googleOAuthClientId: process.env.GOOGLE_OAUTH_CLIENT_ID || '',
+  googleOAuthClientSecret: process.env.GOOGLE_OAUTH_CLIENT_SECRET || '',
+  googleOAuthRedirectUri:
+    process.env.GOOGLE_OAUTH_REDIRECT_URI ||
+    `http://localhost:${parseInt(process.env.PORT || '5000', 10)}/api/v1/auth/oauth/google/callback`
 };
 

@@ -1,6 +1,7 @@
 import type { ApiEnvelope, ListMeta } from '../types/auth';
 
-const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000').replace(/\/$/, '');
+const defaultApiBase = import.meta.env.PROD ? '' : 'http://localhost:5000';
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL ?? defaultApiBase).replace(/\/$/, '');
 
 const REQUEST_TIMEOUT_MS = 10_000;
 

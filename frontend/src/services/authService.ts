@@ -1,4 +1,4 @@
-import { apiRequest } from './apiClient';
+import { API_BASE_URL, apiRequest } from './apiClient';
 import type {
   ForgotPasswordData,
   MessageData,
@@ -48,5 +48,9 @@ export const authService = {
     apiRequest<{ url: string }>(`${AUTH_PREFIX}/google/url?redirectTo=${encodeURIComponent(redirectTo)}`),
 
   exchangeGoogleToken: (accessToken: string) =>
-    apiRequest<SessionData>(`${AUTH_PREFIX}/google/exchange`, { method: 'POST', body: { accessToken } })
+    apiRequest<SessionData>(`${AUTH_PREFIX}/google/exchange`, { method: 'POST', body: { accessToken } }),
+
+  oauthProviders: () => apiRequest<{ google: boolean }>(`${AUTH_PREFIX}/oauth/providers`),
+
+  getGoogleOAuthUrl: () => `${API_BASE_URL}${AUTH_PREFIX}/oauth/google`
 };

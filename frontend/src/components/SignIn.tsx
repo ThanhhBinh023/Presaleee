@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ArrowRight,
   Sparkles,
@@ -51,6 +51,26 @@ export const SignIn: React.FC<SignInProps> = ({ onBackToHome, onLoginSuccess }) 
   const [formError, setFormError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [devResetUrl, setDevResetUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    const readOAuthError = () => {
+      const hash = window.location.hash;
+      const queryIndex = hash.indexOf('?');
+      if (queryIndex < 0) return;
+      const params = new URLSearchParams(hash.slice(queryIndex + 1));
+      const oauthError = params.get('oauth_error');
+      if (oauthError) {
+        setFormError(oauthError);
+        window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}#signin`);
+      }
+    };
+
+    readOAuthError();
+    window.addEventListener('hashchange', readOAuthError);
+    return () => {
+      window.removeEventListener('hashchange', readOAuthError);
+    };
+  }, []);
 
   const switchMode = (next: AuthMode) => {
     setMode(next);

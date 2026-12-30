@@ -14,5 +14,8 @@ export function createAuthRouter(controller: AuthController): Router {
   router.post('/reset-password', controller.resetPassword);
   router.get('/google/url', controller.getGoogleAuthUrl);
   router.post('/google/exchange', controller.exchangeGoogleToken);
+  router.get('/oauth/providers', controller.oauthProviders);
+  router.get('/oauth/google', controller.googleOAuthStart);
+  router.get('/oauth/google/callback', controller.googleOAuthCallback);
   return router;
 }

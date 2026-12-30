@@ -1,5 +1,7 @@
 import express, { Request, Response } from 'express';
 import cors from 'cors';
+import fs from 'fs';
+import path from 'path';
 import { env } from './infrastructure/config/env.js';
 import { container } from './container.js';
 import { createApiRouter } from './presentation/routes/index.js';
@@ -14,6 +16,7 @@ if (!env.jwtAccessSecret || Buffer.byteLength(env.jwtAccessSecret, 'utf8') < 32)
 }
 
 const app = express();
+app.set('trust proxy', 1);
 
 app.use(cors({ origin: env.frontendUrl, credentials: true }));
 app.use(express.json());
@@ -54,6 +57,18 @@ app.use(
     container.settingsController
   )
 );
+
+// Serve built frontend bundle when available (all-in-one cloud deployment)
+const frontendDistPath = path.resolve(__dirname, '../../frontend/dist');
+if (fs.existsSync(path.join(frontendDistPath, 'index.html'))) {
+  app.use(express.static(frontendDistPath));
+  app.get('*', (req: Request, res: Response, next) => {
+    if (req.path.startsWith('/api/') || req.path === '/health' || req.path.startsWith('/docs')) {
+      return next();
+    }
+    return res.sendFile(path.join(frontendDistPath, 'index.html'));
+  });
+}
 
 // Centralized error handling middleware
 app.use(errorHandler);

@@ -1,0 +1,35 @@
+services:
+  - type: web
+    name: presaleee-platform
+    runtime: node
+    plan: free
+    buildCommand: npm install --include=dev && npm run build:frontend
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: NODE_ENV
+        value: production
+      - key: AUTH_COOKIE_SECURE
+        value: "true"
+      - key: AUTH_COOKIE_SAME_SITE
+        value: lax
+      - key: PASSWORD_RESET_TOKEN_TTL_MINUTES
+        value: "30"
+      - key: DATABASE_URL
+        sync: false
+      - key: JWT_ACCESS_SECRET
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: AI_SERVICE_URL
+        value: https://populate-facing-sage.ngrok-free.dev
+      - key: FRONTEND_URL
+        sync: false
+      - key: GOOGLE_OAUTH_CLIENT_ID
+        sync: false
+      - key: GOOGLE_OAUTH_CLIENT_SECRET
+        sync: false
+      - key: GOOGLE_OAUTH_REDIRECT_URI
+        sync: false

@@ -20,7 +20,13 @@ const APPLIED_PROBES: Record<string, string> = {
   '006_discovery_meetings': `SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'meetings' AND column_name = 'organization_id') AS applied`,
   '007_client_portal': `SELECT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'portal_sessions') AS applied`,
   '008_reference_data_and_audit_indexes': `SELECT EXISTS (SELECT 1 FROM pg_indexes WHERE indexname = 'uq_clients_org_company') AS applied`,
-  '009_oauth_accounts': `SELECT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'auth_oauth_accounts') AS applied`
+  '009_oauth_accounts': `SELECT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'auth_oauth_accounts') AS applied`,
+  '009_project_memberships': `SELECT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'project_memberships') AS applied`,
+  '010_seed_system_admin': `SELECT EXISTS (SELECT 1 FROM users WHERE email = 'admin@presaleee.io') AS applied`,
+  '011_add_proposal_review_notes': `SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'proposals' AND column_name = 'review_notes') AS applied`,
+  '012_unique_proposal_lead': `SELECT EXISTS (SELECT 1 FROM pg_indexes WHERE indexname = 'uq_proposals_lead_id') AS applied`,
+  '013_consolidate_dut_organization': `SELECT NOT EXISTS (SELECT 1 FROM users WHERE email = 'ntbinh1@gmail.com' AND organization_id = 'fb5e76e1-edeb-450f-a579-4596feeaf8df') AS applied`,
+  '014_settings_and_remove_architect': `SELECT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'system_settings') AS applied`
 };
 
 async function runPendingMigrations(): Promise<void> {

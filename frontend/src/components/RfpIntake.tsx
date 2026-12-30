@@ -1,17 +1,13 @@
 import React, { useState } from 'react';
 import {
-  LayoutGrid,
-  Globe,
-  FileText,
-  Sparkles,
   CheckCircle2,
   AlertCircle,
   HelpCircle,
   ArrowRight,
+  Sparkles,
   Zap
 } from 'lucide-react';
-import { WorkspacePill } from './workspace/WorkspacePill';
-import { UserCard } from './workspace/UserCard';
+import { AppSidebar } from './workspace/AppSidebar';
 import { useClientDirectory } from '../hooks/useClientDirectory';
 import { useMemberDirectory } from '../hooks/useMemberDirectory';
 import { leadService } from '../services/leadService';
@@ -152,47 +148,12 @@ export const RfpIntake: React.FC<RfpIntakeProps> = ({
 
   return (
     <div className="min-h-screen bg-[#f8fafc] flex text-slate-900 font-sans">
-      <aside className="w-64 bg-white border-r border-slate-200 flex flex-col justify-between shrink-0 hidden md:flex">
-        <div>
-          <div className="p-5 border-b border-slate-100">
-            <div className="flex items-center gap-2.5 mb-4">
-              <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-brand-500 to-brand-700 flex items-center justify-center text-white shadow-sm font-bold font-mono text-base">
-                P
-              </div>
-              <span className="text-xl font-bold tracking-tight text-slate-900">Presaleee</span>
-            </div>
-            <WorkspacePill />
-          </div>
-
-          <nav className="p-3 space-y-1">
-            <button onClick={onNavigateOverview} className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium text-slate-600 hover:bg-slate-50">
-              <LayoutGrid className="w-4 h-4 text-slate-400" />
-              <span>Overview</span>
-            </button>
-            <button className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-sm font-semibold bg-brand-500 text-white shadow-sm">
-              <div className="flex items-center gap-3">
-                <FileText className="w-4 h-4 text-white" />
-                <span>RFPs &amp; Specs</span>
-              </div>
-            </button>
-            <button onClick={onNavigateAIWorkspace} className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium text-slate-600 hover:bg-slate-50">
-              <Sparkles className="w-4 h-4 text-slate-400" />
-              <span>AI Workspace</span>
-            </button>
-            <button onClick={() => navigateTo('leads')} className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium text-slate-600 hover:bg-slate-50">
-              <Zap className="w-4 h-4 text-slate-400" />
-              <span>Leads</span>
-            </button>
-            <button onClick={() => navigateTo('portal')} className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium text-slate-600 hover:bg-slate-50">
-              <Globe className="w-4 h-4 text-slate-400" />
-              <span>Client portal</span>
-            </button>
-          </nav>
-        </div>
-        <div className="p-3 border-t border-slate-100">
-          <UserCard onLogout={onLogout} />
-        </div>
-      </aside>
+      <AppSidebar
+        activeItem="RFPs & Specs"
+        onLogout={onLogout}
+        onNavigateOverview={onNavigateOverview}
+        onNavigateAIWorkspace={onNavigateAIWorkspace}
+      />
 
       <div className="flex-1 flex flex-col min-w-0 overflow-y-auto">
         <header className="sticky top-0 z-30 bg-white/90 backdrop-blur-md border-b border-slate-200 px-6 py-3 flex items-center justify-between gap-4">
@@ -260,12 +221,12 @@ export const RfpIntake: React.FC<RfpIntakeProps> = ({
                   <button
                     onClick={() => void handleRunIntake()}
                     disabled={analyzing || !inquiryText.trim()}
-                    className="flex-1 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold font-mono flex items-center justify-center gap-2 disabled:opacity-50"
+                    className="flex-1 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold font-mono flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer shadow-xs"
                   >
                     <Zap className="w-3.5 h-3.5 text-brand-400" />
                     <span>{analyzing ? 'Analyzing RFP…' : 'Run AI intake parser'}</span>
                   </button>
-                  <button onClick={handleManualDraft} className="px-3 rounded-xl border border-slate-200 text-xs font-bold text-slate-600">
+                  <button onClick={handleManualDraft} className="px-3 rounded-xl border border-slate-200 text-xs font-bold text-slate-600 hover:bg-slate-50 cursor-pointer">
                     Skip AI
                   </button>
                 </div>
@@ -402,7 +363,7 @@ export const RfpIntake: React.FC<RfpIntakeProps> = ({
                         </div>
                       </div>
                     ) : (
-                      <button onClick={() => void handleSave()} disabled={saving || !inquiryText.trim() || !title.trim()} className="w-full py-2.5 rounded-xl bg-brand-500 text-white text-xs font-semibold disabled:opacity-50">
+                      <button onClick={() => void handleSave()} disabled={saving || !inquiryText.trim() || !title.trim()} className="w-full py-2.5 rounded-xl bg-brand-500 hover:bg-brand-600 text-white text-xs font-semibold disabled:opacity-50 cursor-pointer shadow-sm transition-all">
                         {saving ? 'Saving…' : 'Save lead'}
                       </button>
                     )}

@@ -15,15 +15,16 @@ import { AIWorkspace } from './components/AIWorkspace';
 import { RfpIntake } from './components/RfpIntake';
 import { KnowledgeVault } from './components/KnowledgeVault';
 import { MembersDirectory } from './components/MembersDirectory';
-import { Profile } from './components/Profile';
+import { SettingsCenter } from './components/SettingsCenter';
 import { ClientsDirectory } from './components/ClientsDirectory';
 import { AuditLog } from './components/AuditLog';
 import { LeadsDirectory } from './components/LeadsDirectory';
-import { RateCardsDirectory } from './components/RateCardsDirectory';
 import { MeetingsWorkspace } from './components/MeetingsWorkspace';
 import { ProposalsStudio } from './components/ProposalsStudio';
 import { PortalDesk } from './components/PortalDesk';
 import { ClientPortalPage } from './components/ClientPortalPage';
+import { RolePipelines } from './components/RolePipelines';
+import { AdminAnalytics } from './components/AdminAnalytics';
 import { RequireAuth } from './components/common/RequireAuth';
 import { AuthProvider, useAuth } from './hooks/useAuth';
 import { ToastProvider } from './components/common/Toast';
@@ -38,6 +39,7 @@ type Page =
   | 'vault'
   | 'members'
   | 'profile'
+  | 'settings'
   | 'clients'
   | 'audit'
   | 'leads'
@@ -45,26 +47,31 @@ type Page =
   | 'meetings'
   | 'proposals'
   | 'portal'
-  | 'client-portal';
+  | 'client-portal'
+  | 'pipelines'
+  | 'analytics';
 
 function pageFromHash(hash: string): Page {
   const route = hash.split('?')[0];
   if (route === '#signin') return 'signin';
   if (route === '#reset-password') return 'reset-password';
   if (route === '#overview') return 'overview';
+  if (route === '#analytics') return 'analytics';
   if (route === '#ai-workspace') return 'ai-workspace';
   if (route === '#rfps') return 'rfps';
   if (route === '#vault') return 'vault';
   if (route === '#members') return 'members';
   if (route === '#profile') return 'profile';
+  if (route === '#settings') return 'settings';
   if (route === '#clients') return 'clients';
   if (route === '#audit') return 'audit';
   if (route === '#leads') return 'leads';
-  if (route === '#rate-cards') return 'rate-cards';
+  if (route === '#rate-cards') return 'overview';
   if (route === '#meetings') return 'meetings';
   if (route === '#proposals') return 'proposals';
   if (route === '#portal') return 'portal';
   if (route === '#client-portal') return 'client-portal';
+  if (route === '#pipelines') return 'pipelines';
   return 'home';
 }
 
@@ -78,6 +85,41 @@ const AppShell: React.FC = () => {
     return () => window.removeEventListener('hashchange', handleHash);
   }, []);
 
+  useEffect(() => {
+    if (status === 'authenticated' && (currentPage === 'home' || currentPage === 'signin' || !window.location.hash || window.location.hash === '#')) {
+      goTo('overview');
+    }
+  }, [status, currentPage]);
+
+  // Admin isolation guard: redirect Admin away from presale deal workspaces to Overview
+  useEffect(() => {
+    if (status === 'authenticated' && user?.role === 'ADMIN') {
+      const presalePages: Page[] = ['ai-workspace', 'rfps', 'leads', 'portal', 'meetings', 'proposals', 'rate-cards'];
+      if (presalePages.includes(currentPage)) {
+        goTo('overview');
+      }
+    }
+  }, [status, user, currentPage]);
+
+  // Render-blocking guard: never flash Home / SignIn / old UI while auth session is being verified
+  const isPublicTokenRoute = currentPage === 'client-portal' || currentPage === 'reset-password';
+  if (status === 'loading' && !isPublicTokenRoute) {
+    return (
+      <div className="min-h-screen flex flex-col items-center justify-center gap-3 bg-[#f8fafc]">
+        <span className="w-8 h-8 rounded-full border-2 border-brand-500 border-t-transparent animate-spin" />
+        <span className="text-xs font-mono text-slate-500">Đang đồng bộ phiên làm việc...</span>
+      </div>
+    );
+  }
+
+  // Synchronously resolve target page when authenticated so landing page never flashes for 1 frame
+  const effectivePage: Page =
+    status === 'authenticated' && (currentPage === 'home' || currentPage === 'signin' || !window.location.hash || window.location.hash === '#')
+      ? 'overview'
+      : status === 'authenticated' && user?.role === 'ADMIN' && ['ai-workspace', 'rfps', 'leads', 'portal', 'meetings', 'proposals', 'rate-cards'].includes(currentPage)
+      ? 'overview'
+      : currentPage;
+
   const goTo = (page: Page) => {
     window.location.hash = page === 'home' ? '' : `#${page}`;
     setCurrentPage(page);
@@ -87,6 +129,7 @@ const AppShell: React.FC = () => {
   const navigateToHome = () => goTo('home');
   const navigateToSignIn = () => goTo('signin');
   const navigateToOverview = () => goTo('overview');
+  const navigateToAnalytics = () => goTo('analytics');
   const navigateToAIWorkspace = () => goTo('ai-workspace');
   const navigateToRfps = () => goTo('rfps');
   const navigateToVault = () => goTo('vault');
@@ -94,10 +137,10 @@ const AppShell: React.FC = () => {
   const navigateToClients = () => goTo('clients');
   const navigateToAudit = () => goTo('audit');
   const navigateToLeads = () => goTo('leads');
-  const navigateToRateCards = () => goTo('rate-cards');
   const navigateToMeetings = () => goTo('meetings');
   const navigateToProposals = () => goTo('proposals');
   const navigateToPortal = () => goTo('portal');
+  const navigateToPipelines = () => goTo('pipelines');
 
   const handleLogout = async () => {
     try {
@@ -109,20 +152,36 @@ const AppShell: React.FC = () => {
 
   const signedInName = status === 'authenticated' && user ? user.fullName : null;
 
-  if (currentPage === 'ai-workspace') {
+  if (effectivePage === 'analytics') {
+    return (
+      <RequireAuth>
+        <AdminAnalytics
+          onLogout={handleLogout}
+          onNavigateOverview={navigateToOverview}
+          onNavigateMembers={navigateToMembers}
+          onNavigateAudit={navigateToAudit}
+          onNavigateClients={navigateToClients}
+          onNavigatePipelines={navigateToPipelines}
+        />
+      </RequireAuth>
+    );
+  }
+
+  if (effectivePage === 'ai-workspace') {
     return (
       <RequireAuth>
         <AIWorkspace
           onNavigateOverview={navigateToOverview}
           onNavigateRfps={navigateToRfps}
           onNavigateVault={navigateToVault}
+          onNavigatePipelines={navigateToPipelines}
           onLogout={handleLogout}
         />
       </RequireAuth>
     );
   }
 
-  if (currentPage === 'overview') {
+  if (effectivePage === 'overview') {
     return (
       <RequireAuth>
         <Overview
@@ -134,16 +193,17 @@ const AppShell: React.FC = () => {
           onNavigateClients={navigateToClients}
           onNavigateAudit={navigateToAudit}
           onNavigateLeads={navigateToLeads}
-          onNavigateRateCards={navigateToRateCards}
           onNavigateMeetings={navigateToMeetings}
           onNavigateProposals={navigateToProposals}
           onNavigatePortal={navigateToPortal}
+          onNavigatePipelines={navigateToPipelines}
+          onNavigateAnalytics={navigateToAnalytics}
         />
       </RequireAuth>
     );
   }
 
-  if (currentPage === 'rfps') {
+  if (effectivePage === 'rfps') {
     return (
       <RequireAuth>
         <RfpIntake
@@ -156,7 +216,7 @@ const AppShell: React.FC = () => {
     );
   }
 
-    if (currentPage === 'vault') {
+  if (effectivePage === 'vault') {
     return (
       <RequireAuth>
         <KnowledgeVault
@@ -168,7 +228,7 @@ const AppShell: React.FC = () => {
     );
   }
 
-  if (currentPage === 'leads') {
+  if (effectivePage === 'leads') {
     return (
       <RequireAuth>
         <LeadsDirectory onBackToOverview={navigateToOverview} onLogout={handleLogout} />
@@ -179,12 +239,26 @@ const AppShell: React.FC = () => {
   if (currentPage === 'rate-cards') {
     return (
       <RequireAuth>
-        <RateCardsDirectory onBackToOverview={navigateToOverview} />
+        <Overview
+          onNavigateAIWorkspace={navigateToAIWorkspace}
+          onNavigateRfps={navigateToRfps}
+          onNavigateVault={navigateToVault}
+          onNavigateMembers={navigateToMembers}
+          onNavigateClients={navigateToClients}
+          onNavigateAudit={navigateToAudit}
+          onNavigateLeads={navigateToLeads}
+          onNavigateMeetings={navigateToMeetings}
+          onNavigateProposals={navigateToProposals}
+          onNavigatePortal={navigateToPortal}
+          onNavigatePipelines={navigateToPipelines}
+          onNavigateAnalytics={navigateToAnalytics}
+          onLogout={handleLogout}
+        />
       </RequireAuth>
     );
   }
 
-  if (currentPage === 'meetings') {
+  if (effectivePage === 'meetings') {
     return (
       <RequireAuth>
         <MeetingsWorkspace onBackToOverview={navigateToOverview} />
@@ -192,15 +266,15 @@ const AppShell: React.FC = () => {
     );
   }
 
-  if (currentPage === 'proposals') {
+  if (effectivePage === 'proposals') {
     return (
       <RequireAuth>
-        <ProposalsStudio onBackToOverview={navigateToOverview} />
+        <ProposalsStudio onBackToOverview={navigateToOverview} onLogout={handleLogout} />
       </RequireAuth>
     );
   }
 
-  if (currentPage === 'portal') {
+  if (effectivePage === 'portal') {
     return (
       <RequireAuth>
         <PortalDesk onBackToOverview={navigateToOverview} onLogout={handleLogout} />
@@ -208,11 +282,23 @@ const AppShell: React.FC = () => {
     );
   }
 
-  if (currentPage === 'client-portal') {
+  if (effectivePage === 'client-portal') {
     return <ClientPortalPage />;
   }
 
-  if (currentPage === 'clients') {
+  if (effectivePage === 'pipelines') {
+    return (
+      <RequireAuth>
+        <RolePipelines
+          onLogout={handleLogout}
+          onNavigateOverview={navigateToOverview}
+          onNavigateAIWorkspace={navigateToAIWorkspace}
+        />
+      </RequireAuth>
+    );
+  }
+
+  if (effectivePage === 'clients') {
     return (
       <RequireAuth>
         <ClientsDirectory onBackToOverview={navigateToOverview} />
@@ -220,7 +306,7 @@ const AppShell: React.FC = () => {
     );
   }
 
-  if (currentPage === 'audit') {
+  if (effectivePage === 'audit') {
     return (
       <RequireAuth>
         <AuditLog onBackToOverview={navigateToOverview} />
@@ -228,7 +314,7 @@ const AppShell: React.FC = () => {
     );
   }
 
-  if (currentPage === 'members') {
+  if (effectivePage === 'members') {
     return (
       <RequireAuth>
         <MembersDirectory onBackToOverview={navigateToOverview} />
@@ -236,19 +322,19 @@ const AppShell: React.FC = () => {
     );
   }
 
-  if (currentPage === 'profile') {
+  if (effectivePage === 'profile' || effectivePage === 'settings') {
     return (
       <RequireAuth>
-        <Profile />
+        <SettingsCenter />
       </RequireAuth>
     );
   }
 
-  if (currentPage === 'reset-password') {
+  if (effectivePage === 'reset-password') {
     return <ResetPassword onBackToHome={navigateToHome} onDone={navigateToSignIn} />;
   }
 
-  if (currentPage === 'signin') {
+  if (effectivePage === 'signin') {
     return <SignIn onBackToHome={navigateToHome} onLoginSuccess={navigateToOverview} />;
   }
 

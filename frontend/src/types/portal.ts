@@ -54,12 +54,18 @@ export interface PortalProposalView {
   currency: string;
   estimatedTimelineWeeks: number | null;
   sheets: Array<{ sheetName: string; sheetOrder: number; sheetData: Record<string, unknown> }>;
+  portalConfig?: {
+    aiAssistantEnabled: boolean;
+    commentsEnabled: boolean;
+    branding: {
+      logoUrl: string;
+      primaryColor: string;
+      welcomeMessage: string;
+    };
+  };
 }
 
 export interface PortalQuestionAnswer {
   answer: string;
-  citations: Array<{ label: string; sheetName: string; excerpt: string }>;
+  citations: Array<{ label: string; sheetName: string }>;
 }
-
-export const PORTAL_MANAGER_ROLES = ['ADMIN', 'PRESALE_LEAD', 'SALES_REP', 'SOLUTION_ARCHITECT'] as const;
-export const PORTAL_FIRST_SHARE_ROLES = ['ADMIN', 'PRESALE_LEAD'] as const;

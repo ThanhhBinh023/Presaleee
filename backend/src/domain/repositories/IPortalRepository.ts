@@ -9,7 +9,7 @@ export interface IPortalRepository {
   }): Promise<PortalSession | null>;
   findActiveSession(tokenHash: string, proposalId: string): Promise<PortalSessionContext | null>;
   revokeSession(sessionId: string, organizationId: string, actorId: string): Promise<boolean>;
-  listComments(proposalId: string, organizationId: string): Promise<PortalComment[]>;
+  listComments(proposalId: string, organizationId: string, sessionId: string): Promise<PortalComment[]>;
   createComment(input: {
     proposalId: string; organizationId: string; sessionId: string;
     authorName: string; body: string;
@@ -19,7 +19,8 @@ export interface IPortalRepository {
     proposalId: string; organizationId: string; createdBy: string; title: string;
     description: string | null; fileName: string; fileUrl: string; mimeType: string | null; isShared: boolean;
   }): Promise<PortalMaterial | null>;
-  deleteMaterial(proposalId: string, materialId: string, organizationId: string): Promise<boolean>;
+  deleteMaterial(proposalId: string, materialId: string, organizationId: string, actorId: string): Promise<boolean>;
   listSessionsForProposal(proposalId: string, organizationId: string): Promise<PortalSessionDetail[]>;
   listMaterialsForStaff(proposalId: string, organizationId: string): Promise<PortalMaterialDetail[]>;
+  listStaffComments(proposalId: string, organizationId: string, sessionId?: string): Promise<PortalComment[]>;
 }

@@ -23,6 +23,7 @@ interface RequestOptions {
   /** Opaque client-portal token. Staff cookies must not be sent with these calls. */
   bearerToken?: string;
   credentials?: RequestCredentials;
+  extraHeaders?: Record<string, string>;
 }
 
 let isRefreshing = false;
@@ -57,7 +58,7 @@ async function send<T>(path: string, options: RequestOptions, isRetry = false): 
 
   let response: Response;
   try {
-    const headers: Record<string, string> = {};
+    const headers: Record<string, string> = { ...(options.extraHeaders || {}) };
     if (options.body !== undefined) headers['Content-Type'] = 'application/json';
     if (options.bearerToken) headers.Authorization = `Bearer ${options.bearerToken}`;
     response = await fetch(`${API_BASE_URL}${path}`, {
@@ -143,12 +144,58 @@ function filenameFromDisposition(header: string | null, fallback: string): strin
   return ascii?.[1] ?? fallback;
 }
 
+/** Fetch binary blob directly (for in-browser PDF preview / iframe) */
+export async function apiFetchBlob(
+  path: string,
+  timeoutMs = 30_000,
+  extra: { bearerToken?: string; retryOn401?: boolean } = {}
+): Promise<Blob> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE_URL}${path}`, {
+      method: 'GET',
+      credentials: extra.bearerToken ? 'omit' : 'include',
+      headers: extra.bearerToken ? { Authorization: `Bearer ${extra.bearerToken}` } : undefined,
+      signal: controller.signal
+    });
+  } catch {
+    clearTimeout(timer);
+    if (controller.signal.aborted) {
+      throw new ApiError(0, `Download timed out after ${timeoutMs / 1000}s.`);
+    }
+    throw new ApiError(0, `Cannot reach the API at ${API_BASE_URL}.`);
+  }
+  clearTimeout(timer);
+
+  if (response.status === 401 && !extra.bearerToken && extra.retryOn401 !== false) {
+    const refreshed = await trySilentRefresh();
+    if (refreshed) {
+      return apiFetchBlob(path, timeoutMs, { ...extra, retryOn401: false });
+    }
+  }
+
+  if (!response.ok) {
+    const text = await response.text();
+    let message = `Failed with status ${response.status}`;
+    try {
+      const payload = JSON.parse(text) as { error?: string };
+      if (payload.error) message = payload.error;
+    } catch {
+      if (text.trim()) message = text.slice(0, 200);
+    }
+    throw new ApiError(response.status, message);
+  }
+  return response.blob();
+}
+
 /** Binary downloads (Excel / PDF) are not JSON envelopes. */
 export async function apiDownload(
   path: string,
   fallbackName: string,
   timeoutMs = 30_000,
-  extra: { bearerToken?: string } = {}
+  extra: { bearerToken?: string; retryOn401?: boolean } = {}
 ): Promise<void> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -168,6 +215,13 @@ export async function apiDownload(
     throw new ApiError(0, `Cannot reach the API at ${API_BASE_URL}.`);
   }
   clearTimeout(timer);
+
+  if (response.status === 401 && !extra.bearerToken && extra.retryOn401 !== false) {
+    const refreshed = await trySilentRefresh();
+    if (refreshed) {
+      return apiDownload(path, fallbackName, timeoutMs, { ...extra, retryOn401: false });
+    }
+  }
 
   if (!response.ok) {
     const text = await response.text();

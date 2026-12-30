@@ -1,5 +1,5 @@
 import { apiRequest, apiRequestWithMeta } from './apiClient';
-import type { ListMeta } from '../types/auth';
+import type { ListMeta, UserRole } from '../types/auth';
 import type {
   AnalyzeLeadResult,
   LeadExtractedMetadata,
@@ -15,17 +15,10 @@ import type {
 const LEADS_PREFIX = '/api/v1/leads';
 const AI_TIMEOUT_MS = 90_000;
 
-export interface QualificationBreakdown {
-  type: 'positive' | 'warning' | 'neutral';
-  title: string;
-  detail: string;
-}
-
-export interface QualificationData {
-  qualification_score: number;
-  readiness_level: string;
-  breakdown: QualificationBreakdown[];
-  project_brief: string;
+/** Both `/qualify` and `/qualifications` run the same use case and answer with this envelope. */
+export interface QualifyResult {
+  qualification: LeadQualification;
+  lead: LeadItem;
 }
 
 export interface ExtractedMetadata {
@@ -44,23 +37,39 @@ export interface ExtractedMetadata {
   missing_information?: string[];
   target_sla?: string;
   peak_workload?: string;
-  qualification?: QualificationData;
+  qualification?: LeadQualification;
+  assignedRoles?: string[];
+  assigned_roles?: string[];
+}
+
+export interface ProjectMember {
+  id?: string;
+  userId: string;
+  email: string;
+  fullName: string;
+  avatarUrl?: string | null;
+  projectRole: UserRole;
+  systemRole?: string;
+  createdAt?: string;
 }
 
 export interface LeadItem {
   id: string;
+  organizationId?: string;
+  clientId?: string | null;
+  createdBy?: string | null;
+  assignedTo?: string | null;
   title: string;
   source: string;
   status: string;
-  raw_rfp_content?: string;
-  extracted_metadata?: ExtractedMetadata;
-  created_at?: string;
-  qualification_score?: number | null;
-  qualification_status?: string | null;
-  organization?: string;
-  client_name?: string;
-  requirements_summary?: string;
-  client_request_raw?: string;
+  rawRfpContent?: string;
+  extractedMetadata?: ExtractedMetadata;
+  bantScore?: number | null;
+  bantDetails?: Record<string, unknown> | null;
+  myRoleInProject?: UserRole;
+  projectMembers?: ProjectMember[];
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export async function fetchLeads(): Promise<LeadItem[]> {
@@ -84,10 +93,10 @@ export async function analyzeAndSaveLead(
   });
 }
 
-export async function qualifyLead(leadId: string, inquiryText?: string): Promise<{ qualification: QualificationData; lead: LeadItem }> {
-  return await apiRequest<{ qualification: QualificationData; lead: LeadItem }>(`${LEADS_PREFIX}/${encodeURIComponent(leadId)}/qualify`, {
+/** Scores from the stored RFP only — the body used to carry `inquiryText`, which no handler reads anymore. */
+export async function qualifyLead(leadId: string): Promise<QualifyResult> {
+  return await apiRequest<QualifyResult>(`${LEADS_PREFIX}/${encodeURIComponent(leadId)}/qualify`, {
     method: 'POST',
-    body: { leadId, inquiryText },
     timeoutMs: AI_TIMEOUT_MS
   });
 }
@@ -100,15 +109,51 @@ export async function getLeadById(leadId: string): Promise<LeadItem | null> {
   }
 }
 
-export async function updateLead(leadId: string, updates: Partial<LeadItem>): Promise<LeadItem> {
+/** Status is excluded on purpose: PATCH /leads/:id rejects it, transitions go through PATCH /leads/:id/status. */
+export type LeadFieldUpdate = Partial<
+  Pick<LeadItem, 'title' | 'source' | 'rawRfpContent' | 'extractedMetadata' | 'clientId' | 'assignedTo'>
+>;
+
+export async function updateLead(leadId: string, updates: LeadFieldUpdate): Promise<LeadItem> {
   return await apiRequest<LeadItem>(`${LEADS_PREFIX}/${encodeURIComponent(leadId)}`, {
-    method: 'PUT',
+    method: 'PATCH',
     body: updates
+  });
+}
+
+export async function updateLeadStatus(leadId: string, status: string): Promise<LeadItem> {
+  return await apiRequest<LeadItem>(`${LEADS_PREFIX}/${encodeURIComponent(leadId)}/status`, {
+    method: 'PATCH',
+    body: { status }
   });
 }
 
 export async function deleteLead(leadId: string): Promise<void> {
   await apiRequest<void>(`${LEADS_PREFIX}/${encodeURIComponent(leadId)}`, {
+    method: 'DELETE'
+  });
+}
+
+export async function fetchProjectMembers(leadId: string): Promise<ProjectMember[]> {
+  return apiRequest<ProjectMember[]>(`${LEADS_PREFIX}/${encodeURIComponent(leadId)}/members`);
+}
+
+export async function addProjectMember(leadId: string, email: string, projectRole: UserRole): Promise<ProjectMember> {
+  return apiRequest<ProjectMember>(`${LEADS_PREFIX}/${encodeURIComponent(leadId)}/members`, {
+    method: 'POST',
+    body: { email, projectRole }
+  });
+}
+
+export async function updateProjectMemberRole(leadId: string, userId: string, projectRole: UserRole): Promise<ProjectMember> {
+  return apiRequest<ProjectMember>(`${LEADS_PREFIX}/${encodeURIComponent(leadId)}/members/${encodeURIComponent(userId)}`, {
+    method: 'PATCH',
+    body: { projectRole }
+  });
+}
+
+export async function removeProjectMember(leadId: string, userId: string): Promise<void> {
+  return apiRequest<void>(`${LEADS_PREFIX}/${encodeURIComponent(leadId)}/members/${encodeURIComponent(userId)}`, {
     method: 'DELETE'
   });
 }
@@ -173,11 +218,13 @@ export const leadService = {
   deleteLead: (id: string) =>
     apiRequest<void>(`${LEADS_PREFIX}/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 
-  qualify: (id: string) =>
-    apiRequest<LeadQualification>(`${LEADS_PREFIX}/${encodeURIComponent(id)}/qualifications`, {
+  qualify: async (id: string): Promise<LeadQualification> => {
+    const result = await apiRequest<QualifyResult>(`${LEADS_PREFIX}/${encodeURIComponent(id)}/qualifications`, {
       method: 'POST',
       timeoutMs: AI_TIMEOUT_MS
-    }),
+    });
+    return result.qualification;
+  },
 
   getLatestQualification: (id: string) =>
     apiRequest<LeadQualification>(`${LEADS_PREFIX}/${encodeURIComponent(id)}/qualifications/latest`),

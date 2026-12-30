@@ -2,10 +2,6 @@ import { dbPool } from './infrastructure/database/connection.js';
 import { PostgresKnowledgeRepository } from './infrastructure/database/repositories/PostgresKnowledgeRepository.js';
 import { PostgresProposalRepository } from './infrastructure/database/repositories/PostgresProposalRepository.js';
 import { PostgresMeetingRepository } from './infrastructure/database/repositories/PostgresMeetingRepository.js';
-import { PostgresAuthRepository } from './infrastructure/database/repositories/PostgresAuthRepository.js';
-import { PostgresUserRepository } from './infrastructure/database/repositories/PostgresUserRepository.js';
-import { PostgresAuditRepository } from './infrastructure/database/repositories/PostgresAuditRepository.js';
-import { PostgresDashboardRepository } from './infrastructure/database/repositories/PostgresDashboardRepository.js';
 
 import { GeminiEmbeddingGateway } from './infrastructure/ai/GeminiEmbeddingGateway.js';
 import { FastAPILMGateway } from './infrastructure/ai/FastAPILMGateway.js';
@@ -26,6 +22,8 @@ import { ExportProposalToExcelUseCase } from './application/use-cases/ExportProp
 import { CreateProposalFromLeadUseCase } from './application/use-cases/CreateProposalFromLeadUseCase.js';
 import { GenerateProposalSheetsUseCase } from './application/use-cases/GenerateProposalSheetsUseCase.js';
 import { ExportProposalToPdfUseCase } from './application/use-cases/ExportProposalToPdfUseCase.js';
+import { GenerateProposalFromLeadUseCase } from './application/use-cases/GenerateProposalFromLeadUseCase.js';
+import { GenerateUIDesignBriefUseCase } from './application/use-cases/GenerateUIDesignBriefUseCase.js';
 
 import { RAGController } from './presentation/controllers/RAGController.js';
 import { ProposalController } from './presentation/controllers/ProposalController.js';
@@ -52,10 +50,11 @@ import {
   UpdateLeadStatusUseCase,
   DeleteLeadUseCase,
   QualifyLeadUseCase,
+  SaveQualificationUseCase,
   GetLatestQualificationUseCase
 } from './application/use-cases/LeadUseCases.js';
 import { PostgresDashboardRepository } from './infrastructure/database/repositories/PostgresDashboardRepository.js';
-import { GetDashboardOverviewUseCase, ListDashboardActivityUseCase, ListDashboardLeadsUseCase } from './application/use-cases/DashboardUseCases.js';
+import { GetDashboardAdminAnalyticsUseCase, GetDashboardOverviewUseCase, ListDashboardActivityUseCase, ListDashboardLeadsUseCase } from './application/use-cases/DashboardUseCases.js';
 import { DashboardController } from './presentation/controllers/DashboardController.js';
 import { KnowledgeController } from './presentation/controllers/KnowledgeController.js';
 import { ListKnowledgeDocumentsUseCase, GetKnowledgeDocumentUseCase, DeleteKnowledgeDocumentUseCase } from './application/use-cases/KnowledgeVaultUseCases.js';
@@ -73,7 +72,8 @@ import {
   CreatePortalMaterialUseCase, DeletePortalMaterialUseCase,
   ExportPortalProposalPdfUseCase, GetPortalProposalUseCase, ListPortalCommentsUseCase,
   ListPortalMaterialsUseCase, RevokePortalSessionUseCase,
-  ListProposalPortalSessionsUseCase, ListProposalPortalMaterialsUseCase
+  ListProposalPortalSessionsUseCase, ListProposalPortalMaterialsUseCase,
+  ListStaffPortalCommentsUseCase
 } from './application/use-cases/PortalUseCases.js';
 import { PostgresClientRepository } from './infrastructure/database/repositories/PostgresClientRepository.js';
 import { PostgresRateCardRepository } from './infrastructure/database/repositories/PostgresRateCardRepository.js';
@@ -82,7 +82,7 @@ import { PostgresAuditRepository } from './infrastructure/database/repositories/
 import { ReferenceValidator } from './application/services/ReferenceValidator.js';
 import {
   CreateClientUseCase, DeleteClientUseCase, GetClientUseCase,
-  ListClientsUseCase, ListClientLeadsUseCase, UpdateClientUseCase
+  ListClientsUseCase, ListClientLeadsUseCase, UpdateClientContactUseCase, UpdateClientUseCase
 } from './application/use-cases/ClientUseCases.js';
 import { ClientController } from './presentation/controllers/ClientController.js';
 import {
@@ -97,6 +97,8 @@ import {
 import { UserController } from './presentation/controllers/UserController.js';
 import { ListAuditLogsUseCase } from './application/use-cases/AuditUseCases.js';
 import { AuditController } from './presentation/controllers/AuditController.js';
+import { PostgresSettingsRepository } from './infrastructure/database/repositories/PostgresSettingsRepository.js';
+import { SettingsController } from './presentation/controllers/SettingsController.js';
 
 export interface ServiceContainer {
   knowledgeRepository: PostgresKnowledgeRepository;
@@ -124,6 +126,7 @@ export interface ServiceContainer {
   exportProposalToExcelUseCase: ExportProposalToExcelUseCase;
   exportProposalToPdfUseCase: ExportProposalToPdfUseCase;
   generateProposalSheetsUseCase: GenerateProposalSheetsUseCase;
+  generateProposalFromLeadUseCase: GenerateProposalFromLeadUseCase;
 
   // Presentation Controllers
   ragController: RAGController;
@@ -144,6 +147,8 @@ export interface ServiceContainer {
   rateCardController: RateCardController;
   userController: UserController;
   auditController: AuditController;
+  settingsRepository: PostgresSettingsRepository;
+  settingsController: SettingsController;
 }
 
 export function createContainer(): ServiceContainer {
@@ -159,6 +164,7 @@ export function createContainer(): ServiceContainer {
   const rateCardRepository = new PostgresRateCardRepository(dbPool);
   const userRepository = new PostgresUserRepository(dbPool);
   const auditRepository = new PostgresAuditRepository(dbPool);
+  const settingsRepository = new PostgresSettingsRepository(dbPool);
   const referenceValidator = new ReferenceValidator(clientRepository, userRepository);
   const embeddingGateway = new GeminiEmbeddingGateway();
   const llmGateway = new FastAPILMGateway();
@@ -171,8 +177,15 @@ export function createContainer(): ServiceContainer {
   const generateProposalUseCase = new GenerateProposalUseCase(searchHybridRAGUseCase, llmGateway);
   const analyzeLeadIntakeUseCase = new AnalyzeLeadIntakeUseCase(llmGateway);
   const createLeadUseCase = new CreateLeadUseCase(leadRepository, referenceValidator, auditRepository);
-  const qualifyLeadUseCase = new QualifyLeadUseCase(leadRepository, llmGateway, auditRepository);
-  const loginUseCase = new LoginUseCase(authRepository);
+  const saveQualificationUseCase = new SaveQualificationUseCase(leadRepository, auditRepository);
+  const qualifyLeadUseCase = new QualifyLeadUseCase(leadRepository, llmGateway, saveQualificationUseCase);
+  const listLeadsUseCase = new ListLeadsUseCase(leadRepository);
+  const getLeadUseCase = new GetLeadUseCase(leadRepository);
+  const updateLeadUseCase = new UpdateLeadUseCase(leadRepository, referenceValidator, auditRepository);
+  const updateLeadStatusUseCase = new UpdateLeadStatusUseCase(leadRepository, auditRepository);
+  const deleteLeadUseCase = new DeleteLeadUseCase(leadRepository, auditRepository);
+  const getLatestQualificationUseCase = new GetLatestQualificationUseCase(leadRepository);
+  const loginUseCase = new LoginUseCase(authRepository, dbPool, auditRepository);
   const refreshSessionUseCase = new RefreshSessionUseCase(authRepository);
   const logoutUseCase = new LogoutUseCase(authRepository);
   const getCurrentUserUseCase = new GetCurrentUserUseCase(authRepository);
@@ -201,6 +214,15 @@ export function createContainer(): ServiceContainer {
     generateProposalUseCase
   );
 
+  const generateProposalFromLeadUseCase = new GenerateProposalFromLeadUseCase(
+    proposalRepository,
+    searchHybridRAGUseCase,
+    llmGateway,
+    dbPool
+  );
+
+  const generateUIDesignBriefUseCase = new GenerateUIDesignBriefUseCase(proposalRepository, llmGateway);
+
   const proposalController = new ProposalController(
     createProposalUseCase,
     createProposalFromLeadUseCase,
@@ -212,12 +234,26 @@ export function createContainer(): ServiceContainer {
     exportProposalToExcelUseCase,
     generateProposalSheetsUseCase,
     exportProposalToPdfUseCase,
-    submitProposalForReviewUseCase
+    submitProposalForReviewUseCase,
+    generateProposalFromLeadUseCase,
+    generateUIDesignBriefUseCase,
+    llmGateway
   );
-  const leadIntakeController = new LeadIntakeController(analyzeLeadIntakeUseCase, createLeadUseCase, qualifyLeadUseCase, dbPool, llmGateway);
+  const leadIntakeController = new LeadIntakeController(
+    analyzeLeadIntakeUseCase,
+    createLeadUseCase,
+    qualifyLeadUseCase,
+    listLeadsUseCase,
+    getLeadUseCase,
+    updateLeadUseCase,
+    updateLeadStatusUseCase,
+    deleteLeadUseCase,
+    getLatestQualificationUseCase,
+    dbPool,
+    auditRepository
+  );
   const googleOAuthService = new GoogleOAuthService();
   const googleOAuthLoginUseCase = new GoogleOAuthLoginUseCase(authRepository, userRepository, auditRepository);
-
   const authController = new AuthController(
     loginUseCase,
     refreshSessionUseCase,
@@ -226,13 +262,16 @@ export function createContainer(): ServiceContainer {
     forgotPasswordUseCase,
     resetPasswordUseCase,
     registerUseCase,
+    authRepository,
+    dbPool,
     googleOAuthService,
     googleOAuthLoginUseCase
   );
   const dashboardController = new DashboardController(
     new GetDashboardOverviewUseCase(dashboardRepository),
     new ListDashboardLeadsUseCase(dashboardRepository),
-    new ListDashboardActivityUseCase(dashboardRepository)
+    new ListDashboardActivityUseCase(dashboardRepository),
+    new GetDashboardAdminAnalyticsUseCase(dashboardRepository)
   );
   const knowledgeController = new KnowledgeController(
     ingestDocumentUseCase,
@@ -247,22 +286,24 @@ export function createContainer(): ServiceContainer {
     new GetMeetingUseCase(meetingRepository),
     new SaveMeetingTranscriptUseCase(meetingRepository),
     new AnalyzeMeetingUseCase(meetingRepository, leadRepository, llmGateway),
-    new UpdateMeetingStatusUseCase(meetingRepository)
+    new UpdateMeetingStatusUseCase(meetingRepository),
+    dbPool
   );
-  const getPortalProposalUseCase = new GetPortalProposalUseCase(proposalRepository);
+  const getPortalProposalUseCase = new GetPortalProposalUseCase(proposalRepository, settingsRepository);
   const portalController = new PortalController(
-    new CreatePortalSessionUseCase(portalRepository, proposalRepository),
+    new CreatePortalSessionUseCase(portalRepository, proposalRepository, settingsRepository),
     getPortalProposalUseCase,
-    new AskPortalProposalUseCase(proposalRepository, llmGateway),
+    new AskPortalProposalUseCase(proposalRepository, llmGateway, settingsRepository),
     new ListPortalCommentsUseCase(portalRepository),
-    new CreatePortalCommentUseCase(portalRepository),
+    new CreatePortalCommentUseCase(portalRepository, proposalRepository, settingsRepository),
     new ListPortalMaterialsUseCase(portalRepository),
-    new ExportPortalProposalPdfUseCase(exportProposalToPdfUseCase, getPortalProposalUseCase),
+    new ExportPortalProposalPdfUseCase(exportProposalToPdfUseCase, getPortalProposalUseCase, auditRepository),
     new RevokePortalSessionUseCase(portalRepository),
     new CreatePortalMaterialUseCase(portalRepository),
     new DeletePortalMaterialUseCase(portalRepository),
     new ListProposalPortalSessionsUseCase(portalRepository, proposalRepository),
-    new ListProposalPortalMaterialsUseCase(portalRepository, proposalRepository)
+    new ListProposalPortalMaterialsUseCase(portalRepository, proposalRepository),
+    new ListStaffPortalCommentsUseCase(portalRepository)
   );
 
   const clientController = new ClientController(
@@ -270,6 +311,7 @@ export function createContainer(): ServiceContainer {
     new ListClientsUseCase(clientRepository),
     new GetClientUseCase(clientRepository),
     new UpdateClientUseCase(clientRepository, auditRepository),
+    new UpdateClientContactUseCase(clientRepository, auditRepository),
     new DeleteClientUseCase(clientRepository, auditRepository),
     new ListClientLeadsUseCase(clientRepository, leadRepository)
   );
@@ -290,6 +332,7 @@ export function createContainer(): ServiceContainer {
     new UpdateOwnProfileUseCase(authRepository, userRepository, auditRepository)
   );
   const auditController = new AuditController(new ListAuditLogsUseCase(auditRepository));
+  const settingsController = new SettingsController(settingsRepository, authRepository, auditRepository);
 
 
   return {
@@ -315,6 +358,7 @@ export function createContainer(): ServiceContainer {
     exportProposalToExcelUseCase,
     exportProposalToPdfUseCase,
     generateProposalSheetsUseCase,
+    generateProposalFromLeadUseCase,
 
     ragController,
     proposalController,
@@ -333,7 +377,9 @@ export function createContainer(): ServiceContainer {
     clientController,
     rateCardController,
     userController,
-    auditController
+    auditController,
+    settingsRepository,
+    settingsController
   };
 }
 

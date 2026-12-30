@@ -11,6 +11,7 @@ const AUTH_PREFIX = '/api/v1/auth';
 export interface LoginInput {
   email: string;
   password: string;
+  totpCode?: string;
 }
 
 export interface RegisterInput {
@@ -28,6 +29,9 @@ export const authService = {
   login: (input: LoginInput) =>
     apiRequest<SessionData>(`${AUTH_PREFIX}/login`, { method: 'POST', body: input }),
 
+  devLogin: (email: string = 'ntbinh1@gmail.com') =>
+    apiRequest<SessionData>(`${AUTH_PREFIX}/dev-login`, { method: 'POST', body: { email } }),
+
   refresh: () => apiRequest<SessionData>(`${AUTH_PREFIX}/refresh`, { method: 'POST' }),
 
   logout: () => apiRequest<MessageData>(`${AUTH_PREFIX}/logout`, { method: 'POST' }),
@@ -39,6 +43,12 @@ export const authService = {
 
   resetPassword: (token: string, password: string) =>
     apiRequest<MessageData>(`${AUTH_PREFIX}/reset-password`, { method: 'POST', body: { token, password } }),
+
+  getGoogleAuthUrl: (redirectTo: string) =>
+    apiRequest<{ url: string }>(`${AUTH_PREFIX}/google/url?redirectTo=${encodeURIComponent(redirectTo)}`),
+
+  exchangeGoogleToken: (accessToken: string) =>
+    apiRequest<SessionData>(`${AUTH_PREFIX}/google/exchange`, { method: 'POST', body: { accessToken } }),
 
   oauthProviders: () => apiRequest<{ google: boolean }>(`${AUTH_PREFIX}/oauth/providers`),
 

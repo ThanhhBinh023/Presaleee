@@ -1,6 +1,6 @@
 import { Pool } from 'pg';
-import { Lead, LeadListItem, LeadQualification, LeadSource, LeadStatus } from '../../../domain/entities/Lead.js';
-import { CreateLeadInput, ILeadRepository, ListLeadFilters, UpdateLeadInput, LeadScope } from '../../../domain/repositories/ILeadRepository.js';
+import { Lead, LeadListItem, LeadSource, LeadStatus } from '../../../domain/entities/Lead.js';
+import { CreateLeadInput, ILeadRepository, ListLeadFilters, StoredQualification, UpdateLeadInput, LeadScope } from '../../../domain/repositories/ILeadRepository.js';
 
 interface LeadRow {
   id: string;
@@ -15,6 +15,13 @@ interface LeadRow {
   extracted_metadata: Record<string, unknown> | string | null;
   bant_score: number | null;
   bant_details: Record<string, unknown> | string | null;
+  client_name?: string | null;
+  industry?: string | null;
+  description?: string | null;
+  is_archived?: boolean;
+  archive_outcome?: string | null;
+  archived_at?: Date | string | null;
+  project_settings?: Record<string, unknown> | string | null;
   created_at: Date | string;
   updated_at: Date | string;
 }
@@ -44,13 +51,21 @@ function mapLead(row: LeadRow): Lead {
     extractedMetadata: parseJson(row.extracted_metadata),
     bantScore: row.bant_score,
     bantDetails: parseJson(row.bant_details),
+    clientName: row.client_name ?? null,
+    industry: row.industry ?? null,
+    description: row.description ?? null,
+    isArchived: Boolean(row.is_archived),
+    archiveOutcome: row.archive_outcome ?? null,
+    archivedAt: row.archived_at ? new Date(row.archived_at).toISOString() : null,
+    projectSettings: parseJson(row.project_settings ?? null),
     createdAt: new Date(row.created_at).toISOString(),
     updatedAt: new Date(row.updated_at).toISOString()
   };
 }
 
 const FULL_LEAD_COLUMNS = `id, organization_id, client_id, created_by, assigned_to, title, source, status,
-  raw_rfp_content, extracted_metadata, bant_score, bant_details, created_at, updated_at`;
+  raw_rfp_content, extracted_metadata, bant_score, bant_details, client_name, industry, description,
+  is_archived, archive_outcome, archived_at, project_settings, created_at, updated_at`;
 
 export class PostgresLeadRepository implements ILeadRepository {
   constructor(private readonly pool: Pool) {}
@@ -86,10 +101,7 @@ export class PostgresLeadRepository implements ILeadRepository {
        ORDER BY updated_at DESC, created_at DESC LIMIT $${pageValues.length - 1} OFFSET $${pageValues.length};`,
       pageValues
     );
-    const leads = result.rows.map(row => {
-      const { rawRfpContent: _rawRfpContent, bantDetails: _bantDetails, ...item } = mapLead(row);
-      return item;
-    });
+    const leads = result.rows.map(row => mapLead(row));
     return { leads, total };
   }
 
@@ -125,14 +137,14 @@ export class PostgresLeadRepository implements ILeadRepository {
     return result.rows[0] ? mapLead(result.rows[0]) : null;
   }
 
-  async updateStatusWithQualificationCheck(id: string, scope: LeadScope, status: LeadStatus, allowedCurrentStatuses: LeadStatus[]): Promise<Lead | null> {
+  async updateStatusWithQualificationCheck(id: string, scope: LeadScope, status: LeadStatus, allowedCurrentStatuses: LeadStatus[], requiresQualification: boolean): Promise<Lead | null> {
     const result = await this.pool.query<LeadRow>(
       `UPDATE leads SET status = $3, updated_at = NOW()
        WHERE id = $1 AND organization_id = $2
-         AND ($3 <> 'APPROVED' OR bant_score IS NOT NULL)
+         AND ($5 = FALSE OR bant_score IS NOT NULL)
          AND status = ANY($4::varchar[])
        RETURNING ${FULL_LEAD_COLUMNS};`,
-      [id, scope.organizationId, status, allowedCurrentStatuses]
+      [id, scope.organizationId, status, allowedCurrentStatuses, requiresQualification]
     );
     return result.rows[0] ? mapLead(result.rows[0]) : null;
   }
@@ -145,11 +157,16 @@ export class PostgresLeadRepository implements ILeadRepository {
     return (result.rowCount || 0) > 0;
   }
 
-  async saveQualification(id: string, scope: LeadScope, qualification: LeadQualification): Promise<Lead | null> {
+  async saveQualification(id: string, scope: LeadScope, qualification: StoredQualification, qualifyFrom: LeadStatus[]): Promise<Lead | null> {
     const result = await this.pool.query<LeadRow>(
-      `UPDATE leads SET bant_score = $3, bant_details = $4::jsonb, status = 'QUALIFIED', updated_at = NOW()
-       WHERE id = $1 AND organization_id = $2 RETURNING ${FULL_LEAD_COLUMNS};`,
-      [id, scope.organizationId, qualification.score, JSON.stringify(qualification)]
+      `UPDATE leads
+          SET bant_score = $3,
+              bant_details = $4::jsonb,
+              status = CASE WHEN status = ANY($5::varchar[]) THEN 'QUALIFIED' ELSE status END,
+              updated_at = NOW()
+        WHERE id = $1 AND organization_id = $2
+        RETURNING ${FULL_LEAD_COLUMNS};`,
+      [id, scope.organizationId, qualification.score, JSON.stringify(qualification.details), qualifyFrom]
     );
     return result.rows[0] ? mapLead(result.rows[0]) : null;
   }

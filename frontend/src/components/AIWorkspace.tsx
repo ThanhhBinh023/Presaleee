@@ -1,20 +1,18 @@
 import React, { useState, useEffect } from 'react';
 import type { LeadItem } from '../services/leadService';
-import { fetchLeads, qualifyLead, updateLead, deleteLead } from '../services/leadService';
+import type { LeadQualification, LeadStatus } from '../types/lead';
+import { LEAD_TRANSITIONS, isLeadQualification } from '../types/lead';
+import { fetchLeads, getLeadById, qualifyLead, updateLead, updateLeadStatus, deleteLead } from '../services/leadService';
 import { useAuth } from '../hooks/useAuth';
 import { useOrganizations } from '../hooks/useOrganizations';
-import { WorkspacePill } from './workspace/WorkspacePill';
-import { UserCard } from './workspace/UserCard';
+import { AppSidebar } from './workspace/AppSidebar';
 import { 
-  LayoutGrid, 
   FileText, 
   Sparkles, 
-  Send, 
   CheckCircle2, 
   ShieldCheck, 
   Zap, 
   Globe,
-  Settings, 
   Cpu, 
   ArrowRight,
   Eye,
@@ -30,43 +28,71 @@ import {
   Clock,
   MessageSquare,
   ShieldAlert,
-  FileCheck
+  FileCheck,
+  Users,
+  Lock,
+  FolderKanban,
+  LayoutGrid,
+  ChevronDown,
+  Check,
+  Search,
+  Plus,
+  Building2,
+  XCircle,
+  Send,
+  Settings
 } from 'lucide-react';
 import { navigateTo } from '../navigation';
 import { ClientPortalModal } from './ClientPortalModal';
+import { ProjectMembersModal } from './ProjectMembersModal';
 import { DiscoveryMeetingsTab } from './DiscoveryMeetingsTab';
 import { ProposalStudioTab } from './ProposalStudioTab';
+import { ProjectSettingsPanel } from './ProjectSettingsPanel';
+import { NotificationBell } from './common/NotificationBell';
 import { useToast } from './common/Toast';
 import { portalStaffService } from '../services/portalService';
 import type { PortalSessionDetail, PortalMaterialDetail } from '../types/portal';
-import { fetchProposalByLead } from '../services/proposalService';
+import { fetchProposalByLead, updateProposalLifecycle, submitProposalForReview } from '../services/proposalService';
 import type { ProposalItem } from '../services/proposalService';
 import { formatDateTime } from '../utils/format';
+import type { UserRole } from '../types/auth';
 
 interface AIWorkspaceProps {
   onNavigateOverview: () => void;
   onLogout: () => void;
   onNavigateRfps?: () => void;
   onNavigateVault?: () => void;
+  onNavigatePipelines?: () => void;
 }
+
+const BANT_PILLARS = ['budget', 'authority', 'need', 'timeline'] as const;
 
 export const AIWorkspace: React.FC<AIWorkspaceProps> = ({ 
   onNavigateOverview, 
   onLogout,
   onNavigateRfps,
-  onNavigateVault: _onNavigateVault
+  onNavigateVault: _onNavigateVault,
+  onNavigatePipelines
 }) => {
   const toast = useToast();
   const { user } = useAuth();
   const { primary: organization } = useOrganizations();
 
-  // Multi-project support
+  // Multi-project support & Block Manager
   const [projects, setProjects] = useState<LeadItem[]>([]);
   const [selectedProjectId, setSelectedProjectId] = useState<string>('');
   const [loadingProjects, setLoadingProjects] = useState<boolean>(true);
+  const [isProjectSelectorModalOpen, setIsProjectSelectorModalOpen] = useState(false);
+  const [projectSearchTerm, setProjectSearchTerm] = useState('');
+  const [isEditingRaw, setIsEditingRaw] = useState(false);
+  const [editedRawContent, setEditedRawContent] = useState('');
+  const [isSavingRaw, setIsSavingRaw] = useState(false);
+
+  // PBAC Modal state
+  const [isProjectMembersModalOpen, setIsProjectMembersModalOpen] = useState(false);
 
   // Requirement 2: Default subnav is 'Intake & Scope'
-  const [activeSubnav, setActiveSubnav] = useState<'Intake & Scope' | 'Discovery Meetings' | 'Technical Sessions' | 'Proposal Builder v2.4' | 'Client Intelligence'>('Intake & Scope');
+  const [activeSubnav, setActiveSubnav] = useState<'Intake & Scope' | 'Discovery Meetings' | 'Technical Sessions' | 'Proposal Builder v2.4' | 'Client Intelligence' | 'Cài đặt Dự án'>('Intake & Scope');
 
   // Client Portal preview modal
   const [portalModalOpen, setPortalModalOpen] = useState(false);
@@ -95,7 +121,7 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
       const list = await fetchLeads();
       setProjects(list);
 
-      const savedLeadId = preferredLeadId;
+      const savedLeadId = preferredLeadId ?? localStorage.getItem('presaleee_active_lead_id') ?? undefined;
       if (savedLeadId && list.some(p => p.id === savedLeadId)) {
         setSelectedProjectId(savedLeadId);
         localStorage.setItem('presaleee_active_lead_id', savedLeadId);
@@ -116,11 +142,65 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
 
   const selectedProject = projects.find(p => p.id === selectedProjectId) || null;
 
+  const filteredProjects = React.useMemo(() => {
+    const term = projectSearchTerm.trim().toLowerCase();
+    if (!term) return projects;
+    return projects.filter(p => {
+      const meta = (p.extractedMetadata as any) || {};
+      const industry = meta.clientIndustry || '';
+      return p.title.toLowerCase().includes(term) ||
+             p.status.toLowerCase().includes(term) ||
+             industry.toLowerCase().includes(term);
+    });
+  }, [projects, projectSearchTerm]);
+
+  // PBAC (Project-Based Access Control) calculation
+  const isOrgAdmin = user?.role === 'ADMIN';
+
+  // System Admin is separated: cannot access lead workspace unless invited by project leader
+  const isAdminInvited = React.useMemo(() => {
+    if (!isOrgAdmin || !selectedProject) return true;
+    if (Array.isArray(selectedProject.projectMembers)) {
+      return selectedProject.projectMembers.some(m => m.userId === user?.id);
+    }
+    return false;
+  }, [isOrgAdmin, selectedProject, user]);
+
+  const effectiveProjectRole: UserRole = React.useMemo(() => {
+    if (!selectedProject) return (user?.role || 'VIEWER') as UserRole;
+    if (isOrgAdmin) {
+      if (isAdminInvited && selectedProject.myRoleInProject) {
+        return selectedProject.myRoleInProject;
+      }
+      return 'VIEWER';
+    }
+    if (selectedProject.myRoleInProject) return selectedProject.myRoleInProject;
+    if (selectedProject.createdBy === user?.id || selectedProject.assignedTo === user?.id) return 'PRESALE_LEAD';
+    return (user?.role || 'VIEWER') as UserRole;
+  }, [selectedProject, user, isOrgAdmin, isAdminInvited]);
+
+  const isProjectLeader = !isOrgAdmin && effectiveProjectRole === 'PRESALE_LEAD';
+  const isSalesRep = !isOrgAdmin && effectiveProjectRole === 'SALES_REP';
+  const isPresaleConsultant = !isOrgAdmin && effectiveProjectRole === 'PRESALE_CONSULTANT';
+  const isProjectViewer = isOrgAdmin || effectiveProjectRole === 'VIEWER';
+  const isViewer = isProjectViewer;
+
+  /**
+   * The stored BANT result. `/qualify` and `/qualifications` both persist the canonical
+   * `{score, criteria, …}` shape into `bant_details`, so one guard covers every saved row.
+   */
+  const storedDetails = selectedProject?.bantDetails;
+  const storedQualification: LeadQualification | null = isLeadQualification(storedDetails) ? storedDetails : null;
+
   // Real Client Intelligence State (Không dùng dữ liệu giả định)
   const [realProposal, setRealProposal] = useState<ProposalItem | null>(null);
   const [realSessions, setRealSessions] = useState<PortalSessionDetail[]>([]);
   const [realMaterials, setRealMaterials] = useState<PortalMaterialDetail[]>([]);
   const [isLoadingIntelligence, setIsLoadingIntelligence] = useState<boolean>(false);
+
+  // Completion check: Once a proposal/deal is approved, ONLY Presale Lead can edit
+  const isDealCompleted = selectedProject?.status === 'APPROVED' || selectedProject?.status === 'WON' || realProposal?.status === 'APPROVED' || realProposal?.status === 'SENT_TO_CLIENT';
+  const canEditLead = !isViewer && !isSalesRep && !isPresaleConsultant && (!isDealCompleted || isProjectLeader);
 
   useEffect(() => {
     if (!selectedProjectId) {
@@ -133,6 +213,9 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
     let isCancelled = false;
     async function fetchRealData() {
       setIsLoadingIntelligence(true);
+      setRealProposal(null);
+      setRealSessions([]);
+      setRealMaterials([]);
       try {
         const prop = await fetchProposalByLead(selectedProjectId);
         if (isCancelled) return;
@@ -169,6 +252,24 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
     };
   }, [selectedProjectId]);
 
+  // Load full lead details (including PBAC memberships & dynamic project role)
+  useEffect(() => {
+    if (!selectedProjectId) return;
+    let isCancelled = false;
+    async function loadLeadFullDetail() {
+      try {
+        const fullDetail = await getLeadById(selectedProjectId);
+        if (fullDetail && !isCancelled) {
+          setProjects(prev => prev.map(p => p.id === fullDetail.id ? { ...p, ...fullDetail } : p));
+        }
+      } catch (err) {
+        console.error('Failed to load full lead details:', err);
+      }
+    }
+    void loadLeadFullDetail();
+    return () => { isCancelled = true; };
+  }, [selectedProjectId]);
+
   // Handle Select Change
   const handleSelectProject = (id: string) => {
     setSelectedProjectId(id);
@@ -179,14 +280,14 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
   const openEditModal = () => {
     if (!selectedProject) return;
     setEditTitle(selectedProject.title || '');
-    setEditRfpContent(selectedProject.raw_rfp_content || '');
+    setEditRfpContent(selectedProject.rawRfpContent || '');
     setEditSource(selectedProject.source || 'INBOUND_EMAIL');
     setEditStatus(selectedProject.status || 'NEW');
-    setEditIndustry(selectedProject.extracted_metadata?.clientIndustry || '');
-    setEditBudget(selectedProject.extracted_metadata?.budgetUsd || '');
-    setEditTimeline(selectedProject.extracted_metadata?.timelineWeeks || '');
-    setEditTargetSla(selectedProject.extracted_metadata?.target_sla || '');
-    setEditPeakWorkload(selectedProject.extracted_metadata?.peak_workload || '');
+    setEditIndustry(selectedProject.extractedMetadata?.clientIndustry || '');
+    setEditBudget(selectedProject.extractedMetadata?.budgetUsd || '');
+    setEditTimeline(selectedProject.extractedMetadata?.timelineWeeks || '');
+    setEditTargetSla(selectedProject.extractedMetadata?.target_sla || '');
+    setEditPeakWorkload(selectedProject.extractedMetadata?.peak_workload || '');
     setIsEditModalOpen(true);
   };
 
@@ -198,7 +299,7 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
     try {
       setIsSubmitting(true);
       const updatedMetadata = {
-        ...(selectedProject.extracted_metadata || {}),
+        ...(selectedProject.extractedMetadata || {}),
         clientIndustry: editIndustry || undefined,
         budgetUsd: editBudget ? Number(editBudget) : undefined,
         timelineWeeks: editTimeline ? Number(editTimeline) : undefined,
@@ -209,14 +310,28 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
       const updated = await updateLead(selectedProject.id, {
         title: editTitle.trim() || selectedProject.title,
         source: editSource || selectedProject.source,
-        status: editStatus || selectedProject.status,
-        raw_rfp_content: editRfpContent,
-        extracted_metadata: updatedMetadata
+        rawRfpContent: editRfpContent,
+        extractedMetadata: updatedMetadata
       });
 
-      setProjects(prev => prev.map(p => p.id === updated.id ? updated : p));
-      toast.success(`Đã cập nhật Intake "${updated.title}"!`, 'Cập nhật thành công');
-      setIsEditModalOpen(false);
+      const nextStatus = editStatus || updated.status;
+      if (nextStatus === updated.status) {
+        setProjects(prev => prev.map(p => p.id === updated.id ? updated : p));
+        toast.success(`Đã cập nhật Intake "${updated.title}"!`, 'Cập nhật thành công');
+        setIsEditModalOpen(false);
+        return;
+      }
+
+      try {
+        const statusUpdated = await updateLeadStatus(updated.id, nextStatus);
+        setProjects(prev => prev.map(p => p.id === statusUpdated.id ? statusUpdated : p));
+        toast.success(`Đã cập nhật Intake "${statusUpdated.title}"!`, 'Cập nhật thành công');
+        setIsEditModalOpen(false);
+      } catch (statusErr: any) {
+        // The field edits are already stored; only the transition was refused by the backend state machine.
+        setProjects(prev => prev.map(p => p.id === updated.id ? updated : p));
+        toast.error(statusErr?.message || 'Backend từ chối chuyển trạng thái này.', `Nội dung đã lưu — trạng thái vẫn là ${updated.status}`);
+      }
     } catch (err: any) {
       toast.error(err.message || 'Lỗi cập nhật Intake', 'Thất bại');
     } finally {
@@ -224,18 +339,96 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
     }
   };
 
-  // Handle Delete Lead
-  const handleDeleteLead = async () => {
+  const handleSaveRawContent = async () => {
     if (!selectedProject) return;
-    const confirmDelete = window.confirm(`Bạn có chắc chắn muốn xóa Intake "${selectedProject.title}" và toàn bộ dữ liệu họp / đề xuất liên quan không?`);
+    try {
+      setIsSavingRaw(true);
+      const updated = await updateLead(selectedProject.id, {
+        rawRfpContent: editedRawContent
+      });
+      setProjects(prev => prev.map(p => p.id === updated.id ? { ...p, rawRfpContent: updated.rawRfpContent } : p));
+      setIsEditingRaw(false);
+      toast.success('Đã lưu nội dung RFP thô! Bạn có thể bấm "Thẩm Định BANT AI" để cập nhật điểm mới.', 'Cập nhật RFP');
+    } catch (err: any) {
+      toast.error(err.message || 'Lỗi khi lưu nội dung thô', 'Lỗi');
+    } finally {
+      setIsSavingRaw(false);
+    }
+  };
+
+  const handleDeleteLeadById = async (targetLeadId: string, leadTitle: string) => {
+    const confirmDelete = window.confirm(`Bạn có chắc chắn muốn xóa dự án "${leadTitle}" và toàn bộ dữ liệu họp / đề xuất liên quan không?`);
     if (!confirmDelete) return;
 
     try {
-      await deleteLead(selectedProject.id);
-      toast.success(`Đã xóa thành công Intake "${selectedProject.title}"`, 'Đã xóa');
+      await deleteLead(targetLeadId);
+      toast.success(`Đã xóa thành công dự án "${leadTitle}"`, 'Đã xóa');
+      if (selectedProjectId === targetLeadId) {
+        setSelectedProjectId('');
+        localStorage.removeItem('presaleee_active_lead_id');
+      }
       await loadProjects();
     } catch (err: any) {
-      toast.error(err.message || 'Lỗi khi xóa Intake', 'Thất bại');
+      toast.error(err.message || 'Lỗi khi xóa dự án', 'Thất bại');
+    }
+  };
+
+  // Handle Delete Lead (PBAC: Only Project Leader or Org Admin)
+  const handleDeleteLead = async () => {
+    if (!selectedProject) return;
+    await handleDeleteLeadById(selectedProject.id, selectedProject.title);
+  };
+
+  const [isRejectModalOpen, setIsRejectModalOpen] = useState(false);
+  const [rejectionFeedback, setRejectionFeedback] = useState('');
+  const [isRejecting, setIsRejecting] = useState(false);
+
+  // Handle Submit Proposal for Review
+  const handleSubmitProposalForReview = async () => {
+    if (!realProposal?.id) return;
+    try {
+      const updated = await submitProposalForReview(realProposal.id);
+      setRealProposal(prev => prev ? { ...prev, status: updated.status } : prev);
+      toast.success('Đã gửi hồ sơ Proposal để Presale Lead phê duyệt (IN_REVIEW)!', 'Gửi duyệt');
+    } catch (err: any) {
+      toast.error(`Lỗi gửi duyệt: ${err.message}`, 'Lỗi');
+    }
+  };
+
+  // Handle Reject Proposal (Presale Lead with feedback)
+  const handleConfirmRejectProposal = async () => {
+    if (!realProposal?.id) return;
+    if (!rejectionFeedback.trim()) {
+      toast.warning('Vui lòng nhập lý do từ chối hoặc yêu cầu chỉnh sửa.', 'Yêu cầu feedback');
+      return;
+    }
+    try {
+      setIsRejecting(true);
+      const updated = await updateProposalLifecycle(realProposal.id, 'REJECTED', rejectionFeedback.trim());
+      setRealProposal(prev => prev ? { ...prev, status: updated.status, reviewNotes: rejectionFeedback.trim() } : prev);
+      setIsRejectModalOpen(false);
+      setRejectionFeedback('');
+      toast.warning('Đã từ chối Proposal và gửi phản hồi yêu cầu đội ngũ chỉnh sửa lại.', 'Từ Chối Proposal');
+    } catch (err: any) {
+      toast.error(`Lỗi từ chối: ${err.message}`, 'Lỗi');
+    } finally {
+      setIsRejecting(false);
+    }
+  };
+
+  // Handle Approve Proposal (PBAC: Presale Lead)
+  const handleApproveProposal = async () => {
+    if (!realProposal?.id) return;
+    if (realProposal.status !== 'IN_REVIEW') {
+      toast.warning('Hồ sơ Proposal đang ở trạng thái DRAFT. Đội ngũ cần Submit for Review trước khi phê duyệt.', 'Cần Submit for Review');
+      return;
+    }
+    try {
+      const updated = await updateProposalLifecycle(realProposal.id, 'APPROVED');
+      setRealProposal(prev => prev ? { ...prev, status: updated.status } : prev);
+      toast.success('Đã phê duyệt hồ sơ Proposal (APPROVED)! Đề xuất sẵn sàng cấp phép lên Client Portal.', 'Phê Duyệt Proposal');
+    } catch (err: any) {
+      toast.error(`Lỗi phê duyệt: ${err.message}`, 'Lỗi');
     }
   };
 
@@ -244,15 +437,24 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
     if (!selectedProject) return;
     try {
       setIsQualifying(true);
-      const res = await qualifyLead(selectedProject.id, selectedProject.raw_rfp_content);
+      const res = await qualifyLead(selectedProject.id);
       setProjects(prev => prev.map(p => p.id === res.lead.id ? res.lead : p));
-      toast.success(`Thẩm định BANT thành công! Điểm: ${res.qualification.qualification_score}/100`, 'AI BANT Engine');
+      toast.success(`Thẩm định BANT thành công! Điểm: ${res.qualification.score}/100`, 'AI BANT Engine');
     } catch (err: any) {
       toast.error(err.message || 'Lỗi thẩm định AI', 'Thất bại');
     } finally {
       setIsQualifying(false);
     }
   };
+
+  if (loadingProjects && projects.length === 0) {
+    return (
+      <div className="min-h-screen flex flex-col items-center justify-center gap-3 bg-[#f8fafc]">
+        <span className="w-8 h-8 rounded-full border-2 border-brand-500 border-t-transparent animate-spin" />
+        <span className="text-xs font-mono text-slate-500">Đang tải không gian làm việc AI Workspace...</span>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-[#f8fafc] flex text-slate-900 font-sans">
@@ -262,87 +464,18 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
         isOpen={portalModalOpen} 
         onClose={() => setPortalModalOpen(false)} 
         activeProject={selectedProject}
+        proposal={realProposal}
+        clientName={realSessions[0]?.clientName ?? null}
       />
 
-      {/* 1. LEFT SIDEBAR */}
-      <aside className="w-64 bg-white border-r border-slate-200 flex flex-col justify-between shrink-0 hidden md:flex">
-        
-        <div>
-          {/* Logo & Workspace Dropdown */}
-          <div className="p-5 border-b border-slate-100">
-            <div className="flex items-center gap-2.5 mb-4">
-              <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-brand-500 to-brand-700 flex items-center justify-center text-white shadow-sm font-bold font-mono text-base">
-                P
-              </div>
-              <span className="text-xl font-bold tracking-tight text-slate-900">
-                Presaleee
-              </span>
-            </div>
-
-            <WorkspacePill />
-          </div>
-
-          {/* Navigation Links */}
-          <nav className="p-3 space-y-1">
-            <button
-              onClick={onNavigateOverview}
-              className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-50 transition-all"
-            >
-              <LayoutGrid className="w-4 h-4 text-slate-400" />
-              <span>Overview</span>
-            </button>
-
-            <button 
-              onClick={() => {
-                if (onNavigateRfps) onNavigateRfps();
-                else setActiveSubnav('Intake & Scope');
-              }}
-              className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-50 transition-all"
-            >
-              <FileText className="w-4 h-4 text-slate-400" />
-              <span>RFPs &amp; Specs</span>
-            </button>
-
-            {/* Active AI Workspace */}
-            <button className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-sm font-semibold bg-brand-500 text-white shadow-sm shadow-brand-500/30 transition-all">
-              <div className="flex items-center gap-3">
-                <Sparkles className="w-4 h-4 text-white" />
-                <span>AI Workspace</span>
-              </div>
-              <span className="text-[10px] font-mono font-bold px-1.5 py-0.2 rounded bg-brand-600 text-white">
-                Active
-              </span>
-            </button>
-
-            <button
-              onClick={() => navigateTo('leads')}
-              className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-50 transition-all"
-            >
-              <Zap className="w-4 h-4 text-slate-400" />
-              <span>Leads</span>
-            </button>
-
-            <button
-              onClick={() => navigateTo('portal')}
-              className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-50 transition-all"
-            >
-              <Globe className="w-4 h-4 text-slate-400" />
-              <span>Client portal</span>
-            </button>
-          </nav>
-        </div>
-
-        {/* User Card at bottom of sidebar */}
-        <div className="p-3 border-t border-slate-100 space-y-2">
-          <button className="w-full flex items-center gap-2.5 px-3 py-1.5 rounded-lg text-xs font-medium text-slate-500 hover:text-slate-900 hover:bg-slate-50">
-            <Settings className="w-3.5 h-3.5" />
-            <span>Settings</span>
-          </button>
-
-          <UserCard onLogout={onLogout} subtitle="role" />
-        </div>
-
-      </aside>
+      {/* 1. UNIFIED APP SIDEBAR */}
+      <AppSidebar
+        activeItem="AI Workspace"
+        onLogout={onLogout}
+        onNavigateOverview={onNavigateOverview}
+        onNavigateRfps={onNavigateRfps}
+        onNavigatePipelines={onNavigatePipelines}
+      />
 
       {/* 2. MAIN CONTENT AREA */}
       <div className="flex-1 flex flex-col min-w-0 overflow-y-auto">
@@ -359,15 +492,33 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
               Workspace
             </button>
             <span className="text-slate-300">/</span>
-            <span className="text-slate-500">{user?.role?.replace(/_/g, ' ') || 'PRESALE WORKSPACE'}</span>
+            <span className="font-bold text-slate-700">
+              {selectedProject ? effectiveProjectRole.replace(/_/g, ' ') : (user?.role?.replace(/_/g, ' ') || 'PRESALE WORKSPACE')}
+            </span>
             <span className="text-slate-300">/</span>
-            <span className="font-semibold text-brand-700">
+            <span className="font-semibold text-brand-700 truncate max-w-xs sm:max-w-md">
               {selectedProject ? selectedProject.title : 'Chọn dự án làm việc'}
             </span>
           </div>
 
           {/* Quick Action - Only when project selected */}
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2">
+            {selectedProject && (
+              <button 
+                onClick={() => setIsProjectMembersModalOpen(true)}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold shadow-xs cursor-pointer transition-colors ${
+                  isProjectLeader 
+                    ? 'bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300' 
+                    : isSalesRep
+                    ? 'bg-indigo-50 hover:bg-indigo-100 text-indigo-900 border border-indigo-200'
+                    : 'bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200'
+                }`}
+                title={isProjectLeader ? "Quản lý thành viên và phân quyền trong dự án này (PBAC)" : "Xem danh sách thành viên phụ trách deal"}
+              >
+                <Users className={`w-3.5 h-3.5 ${isProjectLeader ? 'text-amber-700' : isSalesRep ? 'text-indigo-600' : 'text-slate-600'}`} />
+                <span>{isProjectLeader ? 'Quản trị thành viên' : 'Thành viên deal'} ({selectedProject.projectMembers?.length || 1})</span>
+              </button>
+            )}
             {selectedProject && (
               <button 
                 onClick={() => setPortalModalOpen(true)}
@@ -377,6 +528,7 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
                 <span>Preview Client Portal</span>
               </button>
             )}
+            <NotificationBell />
           </div>
 
         </header>
@@ -399,16 +551,11 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
                 )}
               </div>
 
-              {selectedProject && (
-                <div className="flex items-center gap-2">
-                  <button 
-                    onClick={() => toast.info('Hồ sơ đề xuất đã gửi để xét duyệt nội bộ.', 'Trình duyệt')}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-brand-500 hover:bg-brand-600 text-white text-xs font-semibold shadow-sm transition-all cursor-pointer"
-                  >
-                    <Send className="w-3.5 h-3.5" />
-                    <span>Submit for Review</span>
-                  </button>
-                </div>
+              {selectedProject && isViewer && (
+                <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 text-slate-500 border border-slate-200 text-xs font-mono font-semibold" title="Tài khoản VIEWER chỉ có quyền xem">
+                  <Lock className="w-3.5 h-3.5 text-slate-400" />
+                  <span>Chỉ đọc (Read-only)</span>
+                </span>
               )}
             </div>
 
@@ -422,15 +569,15 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
 
                 <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-50 text-brand-700 border border-brand-200">
                   <span className="w-1.5 h-1.5 rounded-full bg-brand-500"></span>
-                  Qualification Score: <strong>{selectedProject.qualification_score ? `${selectedProject.qualification_score}/100` : 'Chờ thẩm định'}</strong>
+                  Qualification Score: <strong>{selectedProject.bantScore == null ? 'Chờ thẩm định' : `${selectedProject.bantScore}/100`}</strong>
                 </span>
 
                 <span className="px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200">
-                  Est. Value: <strong>{selectedProject.extracted_metadata?.budgetUsd ? `$${selectedProject.extracted_metadata.budgetUsd.toLocaleString()} USD` : 'Chưa nhập'}</strong>
+                  Est. Value: <strong>{selectedProject.extractedMetadata?.budgetUsd ? `$${selectedProject.extractedMetadata.budgetUsd.toLocaleString()} USD` : 'Chưa nhập'}</strong>
                 </span>
 
                 <span className="px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200">
-                  Target Timeline: <strong>{selectedProject.extracted_metadata?.timelineWeeks ? `${selectedProject.extracted_metadata.timelineWeeks} Weeks` : 'Chưa định'}</strong>
+                  Target Timeline: <strong>{selectedProject.extractedMetadata?.timelineWeeks ? `${selectedProject.extractedMetadata.timelineWeeks} Weeks` : 'Chưa định'}</strong>
                 </span>
               </div>
             ) : loadingProjects ? (
@@ -476,11 +623,17 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
                 <div className="flex items-center gap-3 shrink-0">
                   <div className="p-3 bg-slate-50 rounded-2xl border border-slate-200 flex items-center gap-3">
                     <div className="w-10 h-10 rounded-full border-4 border-brand-500 flex items-center justify-center font-mono font-bold text-xs text-brand-700">
-                      {selectedProject.status === 'QUALIFIED' ? '90%' : '50%'}
+                      {selectedProject.status === 'APPROVED' || selectedProject.status === 'WON' || realProposal?.status === 'APPROVED' || realProposal?.status === 'SENT_TO_CLIENT'
+                        ? '100%'
+                        : selectedProject.status === 'QUALIFIED' ? '90%' : '50%'}
                     </div>
                     <div className="text-xs">
                       <div className="font-bold text-slate-800">Pipeline Status</div>
-                      <div className="text-[11px] text-slate-400 font-mono">{selectedProject.status}</div>
+                      <div className="text-[11px] text-slate-400 font-mono">
+                        {selectedProject.status === 'APPROVED' || selectedProject.status === 'WON' || realProposal?.status === 'APPROVED' || realProposal?.status === 'SENT_TO_CLIENT'
+                          ? 'COMPLETE'
+                          : selectedProject.status}
+                      </div>
                     </div>
                   </div>
 
@@ -495,32 +648,158 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
               )}
             </div>
 
-            {/* Secondary Navigation Tabs matching PDF lifecycle */}
-            <div className="flex items-center gap-2 pt-2 border-t border-slate-100 overflow-x-auto text-xs font-medium">
-              {[
-                { name: 'Intake & Scope' },
-                { name: 'Discovery Meetings' },
-                { name: 'Technical Sessions' },
-                { name: 'Proposal Builder v2.4', icon: FileText },
-                { name: 'Client Intelligence' },
-              ].map((tab, idx) => {
-                const isTabActive = activeSubnav === tab.name;
-                const Icon = tab.icon;
-                return (
-                  <button
-                    key={idx}
-                    onClick={() => setActiveSubnav(tab.name as any)}
-                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg whitespace-nowrap transition-all ${
-                      isTabActive
-                        ? 'bg-slate-900 text-white font-semibold shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-                    }`}
-                  >
-                    {Icon && <Icon className="w-3.5 h-3.5 text-brand-400" />}
-                    <span>{tab.name}</span>
-                  </button>
-                );
-              })}
+            {/* Secondary Navigation Tabs matching PDF lifecycle with Direct Approval */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2 border-t border-slate-100">
+              <div className="flex items-center gap-2 overflow-x-auto text-xs font-medium">
+                {[
+                  { name: 'Intake & Scope' },
+                  { name: 'Discovery Meetings' },
+                  { name: 'Technical Sessions' },
+                  { name: 'Proposal Builder v2.4', icon: FileText },
+                  { name: 'Client Intelligence' },
+                  { name: 'Cài đặt Dự án', icon: Settings },
+                ].map((tab, idx) => {
+                  const isTabActive = activeSubnav === tab.name;
+                  const Icon = tab.icon;
+                  return (
+                    <button
+                      key={idx}
+                      onClick={() => setActiveSubnav(tab.name as any)}
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg whitespace-nowrap transition-all ${
+                        isTabActive
+                          ? 'bg-slate-900 text-white font-semibold shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+                      }`}
+                    >
+                      {Icon && <Icon className="w-3.5 h-3.5 text-brand-400" />}
+                      <span>{tab.name}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Direct Proposal Approval for Presale Lead */}
+              {selectedProject && isProjectLeader && (
+                <div className="flex items-center gap-2 shrink-0">
+                  {realProposal?.status === 'APPROVED' ? (
+                    <div className="flex items-center gap-2">
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-300 text-xs font-semibold">
+                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                        <span>Proposal Đã Phê Duyệt</span>
+                      </span>
+                      <button
+                        onClick={() => setPortalModalOpen(true)}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold shadow-xs transition-all cursor-pointer"
+                        title="Cấp phép Client Portal cho khách hàng"
+                      >
+                        <Eye className="w-3.5 h-3.5 text-brand-400" />
+                        <span>Client Portal</span>
+                      </button>
+                    </div>
+                  ) : realProposal?.status === 'IN_REVIEW' ? (
+                    <div className="flex items-center gap-2">
+                      <button
+                        onClick={handleApproveProposal}
+                        className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shadow-xs transition-all cursor-pointer"
+                        title="Trưởng dự án phê duyệt đề xuất (APPROVED)"
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        <span>Phê Duyệt Proposal</span>
+                      </button>
+                      <button
+                        onClick={() => setIsRejectModalOpen(true)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold shadow-xs transition-all cursor-pointer"
+                        title="Từ chối đề xuất và yêu cầu chỉnh sửa"
+                      >
+                        <XCircle className="w-3.5 h-3.5" />
+                        <span>Từ Chối (Yêu cầu sửa)</span>
+                      </button>
+                    </div>
+                  ) : realProposal?.status === 'REJECTED' ? (
+                    <div className="flex items-center gap-2">
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-rose-50 text-rose-800 border border-rose-200 text-xs font-semibold">
+                        <XCircle className="w-3.5 h-3.5 text-rose-600" />
+                        <span>Đã Từ Chối (Chờ sửa lại)</span>
+                      </span>
+                    </div>
+                  ) : null}
+                </div>
+              )}
+
+              {/* Proposal Submit for Presale Consultant */}
+              {selectedProject && isPresaleConsultant && (
+                <div className="flex items-center gap-2 shrink-0">
+                  {realProposal?.status === 'APPROVED' ? (
+                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-300 text-xs font-semibold">
+                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                      <span>Proposal Đã Phê Duyệt</span>
+                    </span>
+                  ) : realProposal?.status === 'IN_REVIEW' ? (
+                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-blue-50 text-blue-800 border border-blue-200 text-xs font-semibold">
+                      <Clock className="w-3.5 h-3.5 text-blue-600" />
+                      <span>Đang Chờ Lead Duyệt</span>
+                    </span>
+                  ) : realProposal?.status === 'REJECTED' ? (
+                    <div className="flex items-center gap-2">
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-rose-50 text-rose-800 border border-rose-200 text-xs font-semibold">
+                        <XCircle className="w-3.5 h-3.5 text-rose-600" />
+                        <span>Cần Sửa Lại</span>
+                      </span>
+                      <button
+                        onClick={handleSubmitProposalForReview}
+                        className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold shadow-xs transition-all cursor-pointer"
+                      >
+                        <Send className="w-3.5 h-3.5" />
+                        <span>Gửi Duyệt Lại</span>
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="flex items-center gap-2">
+                      <button
+                        onClick={handleSubmitProposalForReview}
+                        className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold shadow-xs transition-all cursor-pointer"
+                        title="Gửi hồ sơ lên Presale Lead để phê duyệt (Submit for Review)"
+                      >
+                        <Send className="w-3.5 h-3.5" />
+                        <span>Submit for Review</span>
+                      </button>
+                      <span className="text-[11px] text-amber-700 font-mono hidden sm:inline" title="Hồ sơ đang ở trạng thái DRAFT">
+                        (Cần Submit để Lead duyệt)
+                      </span>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Proposal Tracking & Client Portal initiation for Sales Rep */}
+              {selectedProject && isSalesRep && (
+                <div className="flex items-center gap-2 shrink-0">
+                  {realProposal?.status === 'APPROVED' || realProposal?.status === 'SENT_TO_CLIENT' ? (
+                    <div className="flex items-center gap-2">
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-300 text-xs font-semibold">
+                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                        <span>Proposal Đã Phê Duyệt</span>
+                      </span>
+                      <button
+                        onClick={() => setPortalModalOpen(true)}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold shadow-xs transition-all cursor-pointer"
+                        title="Khởi tạo Client Portal tương tác với khách hàng"
+                      >
+                        <Eye className="w-3.5 h-3.5" />
+                        <span>Khởi tạo Client Portal</span>
+                      </button>
+                    </div>
+                  ) : (
+                    <span 
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-50 text-amber-800 border border-amber-200 text-xs font-semibold"
+                      title="Đang đợi Trưởng dự án (Presale Lead) duyệt Proposal trước khi bàn giao Client Portal"
+                    >
+                      <Clock className="w-3.5 h-3.5 text-amber-600" />
+                      <span>Chờ Presale Lead phê duyệt</span>
+                    </span>
+                  )}
+                </div>
+              )}
             </div>
 
           </div>
@@ -528,8 +807,8 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
         </div>
 
         {/* 3. DYNAMIC CONTENT AREA BASED ON LIFECYCLE TAB */}
-        <div className="p-6 sm:p-8 max-w-7xl mx-auto w-full">
-          
+        <div className="p-6 sm:p-8 max-w-7xl mx-auto w-full space-y-6">
+
           {/* TAB 1: INTAKE & SCOPE with FULL CRUD (Requirement 3 & 4) */}
           {activeSubnav === 'Intake & Scope' && (
             <div className="space-y-6">
@@ -537,79 +816,110 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
               {/* INTAKE SELECTOR (Modern Unified Control Bar) */}
               <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-3.5 sm:p-4 flex flex-col md:flex-row md:items-center justify-between gap-3">
                 
-                {/* Selector */}
+                {/* Project Block Selector Button */}
                 <div className="flex items-center gap-3 flex-1 min-w-0">
-                  <div className="w-8 h-8 rounded-xl bg-emerald-50 border border-brand-200 flex items-center justify-center shrink-0">
-                    <Sparkles className="w-4 h-4 text-brand-600" />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2 mb-1">
-                      <span className="text-[10px] font-mono font-bold text-slate-400 uppercase tracking-wider">
-                        CHỌN INTAKE ĐANG THAO TÁC ({projects.length} DỰ ÁN)
-                      </span>
-                      {selectedProject && (
-                        <span className="text-[10px] font-mono px-2 py-0.5 rounded-md bg-emerald-50 text-brand-700 font-semibold border border-brand-200/50">
-                          {selectedProject.status}
-                        </span>
-                      )}
+                  <button
+                    onClick={() => setIsProjectSelectorModalOpen(true)}
+                    className="flex items-center gap-3 p-2 rounded-xl border border-slate-200/90 bg-slate-50 hover:bg-white hover:border-brand-300 hover:shadow-xs transition-all cursor-pointer text-left group min-w-0 max-w-xl"
+                  >
+                    <div className="w-8 h-8 rounded-lg bg-emerald-100/70 border border-brand-200 flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
+                      <FolderKanban className="w-4 h-4 text-brand-700" />
                     </div>
-                    {projects.length > 0 ? (
-                      <div className="flex items-center gap-2 max-w-xl">
-                        <select
-                          value={selectedProjectId}
-                          onChange={(e) => handleSelectProject(e.target.value)}
-                          className="w-full px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100/60 text-xs font-semibold text-slate-800 focus:outline-none focus:border-brand-500 focus:bg-white truncate transition-colors"
-                        >
-                          <option value="">-- Chọn dự án cần làm việc ({projects.length} dự án) --</option>
-                          {projects.map((p) => (
-                            <option key={p.id} value={p.id}>
-                              [{p.status}] {p.title}
-                            </option>
-                          ))}
-                        </select>
-                        <button
-                          onClick={handleDeleteLead}
-                          title="Xóa Intake này"
-                          className="p-1.5 rounded-xl text-slate-400 hover:text-rose-600 hover:bg-rose-50 border border-transparent hover:border-rose-200 transition-all shrink-0"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
+                    <div className="min-w-0 flex-1 pr-2">
+                      <div className="flex items-center gap-2">
+                        <span className="text-[10px] font-mono font-bold text-slate-400 uppercase tracking-wider">
+                          DỰ ÁN ĐANG CHỌN ({projects.length} DỰ ÁN)
+                        </span>
+                        {selectedProject && (
+                          <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-emerald-50 text-brand-700 font-semibold border border-brand-200/60">
+                            {selectedProject.status}
+                          </span>
+                        )}
                       </div>
-                    ) : (
-                      <span className="text-xs font-mono text-slate-400">
-                        Chưa có Intake nào. Vui lòng chạy AI Intake để nạp dự án.
-                      </span>
-                    )}
-                  </div>
+                      <div className="text-xs font-bold text-slate-800 truncate flex items-center gap-1.5 mt-0.5">
+                        <span className="truncate">
+                          {selectedProject ? selectedProject.title : '-- Bấm để chọn dự án làm việc --'}
+                        </span>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-xs font-semibold text-slate-700 group-hover:border-brand-400 group-hover:text-brand-700 transition-colors shrink-0 shadow-2xs">
+                      <LayoutGrid className="w-3.5 h-3.5 text-slate-500 group-hover:text-brand-600" />
+                      <span>Chọn dự án</span>
+                      <ChevronDown className="w-3 h-3 text-slate-400 group-hover:text-brand-600" />
+                    </div>
+                  </button>
+                  {isProjectLeader && selectedProject && (
+                    <button
+                      onClick={handleDeleteLead}
+                      title="Xóa Intake này (Chỉ dành cho Trưởng dự án)"
+                      className="p-2 rounded-xl text-slate-400 hover:text-rose-600 hover:bg-rose-50 border border-transparent hover:border-rose-200 transition-all shrink-0 cursor-pointer"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  )}
                 </div>
 
                 {/* Right Actions: Qualify BANT & Direct Link to AI Intake */}
                 <div className="flex items-center gap-2 shrink-0">
-                  {selectedProject && (
-                    <button
-                      onClick={handleQualifyActiveLead}
-                      disabled={isQualifying}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-brand-200 bg-emerald-50 hover:bg-emerald-100 text-brand-800 text-xs font-mono font-semibold transition-all disabled:opacity-50"
-                    >
-                      <RefreshCw className={`w-3.5 h-3.5 text-brand-600 ${isQualifying ? 'animate-spin' : ''}`} />
-                      <span>{isQualifying ? 'Đang chấm điểm...' : 'Thẩm Định BANT AI'}</span>
-                    </button>
-                  )}
+                  {isViewer ? (
+                    <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 text-slate-500 border border-slate-200 text-xs font-mono font-semibold">
+                      <Lock className="w-3.5 h-3.5 text-slate-400" />
+                      <span>Chế độ chỉ đọc</span>
+                    </span>
+                  ) : (
+                    <>
+                      {selectedProject && !isPresaleConsultant && (
+                        <button
+                          onClick={handleQualifyActiveLead}
+                          disabled={isQualifying}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-brand-200 bg-emerald-50 hover:bg-emerald-100 text-brand-800 text-xs font-mono font-semibold transition-all disabled:opacity-50"
+                        >
+                          <RefreshCw className={`w-3.5 h-3.5 text-brand-600 ${isQualifying ? 'animate-spin' : ''}`} />
+                          <span>{isQualifying ? 'Đang chấm điểm...' : 'Thẩm Định BANT AI'}</span>
+                        </button>
+                      )}
 
-                  <button
-                    onClick={onNavigateRfps}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-mono font-semibold transition-all"
-                    title="Chuyển sang RFPs & Specs để chạy AI Intake"
-                  >
-                    <Sparkles className="w-3.5 h-3.5 text-brand-600" />
-                    <span>Chạy AI Intake</span>
-                  </button>
+                      <button
+                        onClick={onNavigateRfps}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-mono font-semibold transition-all"
+                        title="Chuyển sang RFPs & Specs để chạy AI Intake"
+                      >
+                        <Sparkles className="w-3.5 h-3.5 text-brand-600" />
+                        <span>Chạy AI Intake</span>
+                      </button>
+                    </>
+                  )}
                 </div>
 
               </div>
 
               {/* Detail View of Selected Project OR Empty State */}
-              {!selectedProject ? (
+              {isOrgAdmin && !isAdminInvited && selectedProject ? (
+                <div className="bg-white rounded-3xl border border-purple-200 shadow-card p-12 text-center space-y-4 max-w-2xl mx-auto my-6">
+                  <div className="w-16 h-16 rounded-3xl bg-purple-50 border border-purple-200 text-purple-600 flex items-center justify-center mx-auto">
+                    <Lock className="w-8 h-8 text-purple-600" />
+                  </div>
+                  <div className="space-y-2">
+                    <span className="px-3 py-1 rounded-full text-xs font-mono font-bold bg-purple-100 text-purple-800 border border-purple-200">
+                      CHÍNH SÁCH BẢO VỆ LEAD WORKSPACE (PBAC)
+                    </span>
+                    <h3 className="text-lg font-bold text-slate-900">
+                      Lead Workspace Đang Bị Khóa Đối Với System Admin
+                    </h3>
+                    <p className="text-xs text-slate-500 max-w-md mx-auto leading-relaxed font-sans">
+                      Tài khoản <strong>Quản trị hệ thống (System Admin)</strong> hoạt động tách biệt ở cấp độ hạ tầng, cấu hình workspace và bảo mật đa người dùng. Bạn không có quyền truy cập vào Lead Workspace của dự án <strong>"{selectedProject.title}"</strong> nếu không được Leader dự án mời tham gia.
+                    </p>
+                  </div>
+                  <div className="pt-2">
+                    <button
+                      onClick={() => navigateTo('overview')}
+                      className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-purple-600 hover:bg-purple-700 text-white text-xs font-bold shadow-md transition-all cursor-pointer"
+                    >
+                      Quay về Tổng quan Quản trị
+                    </button>
+                  </div>
+                </div>
+              ) : !selectedProject ? (
                 <div className="bg-white rounded-3xl border border-slate-200 shadow-card p-12 text-center space-y-4">
                   <div className="w-16 h-16 rounded-3xl bg-brand-50 border border-brand-200 text-brand-600 flex items-center justify-center mx-auto">
                     <FolderOpen className="w-8 h-8 text-brand-600" />
@@ -654,14 +964,29 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
                       <span className="px-3 py-1 rounded-full text-xs font-mono font-bold bg-emerald-50 text-brand-700 border border-brand-200">
                         Lead Status: {selectedProject.status}
                       </span>
+                      {/* Sales Rep indicator */}
+                      {isSalesRep && (
+                        <span className="px-2.5 py-1 rounded-full text-xs font-mono font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200" title="Đại diện kinh doanh (Sales Rep) chỉ theo dõi thông tin tổng quan">
+                          Sales Rep (Chỉ xem)
+                        </span>
+                      )}
+                      {/* Locked for non-leader when project completed */}
+                      {!isProjectLeader && isDealCompleted && !isSalesRep && !isViewer && (
+                        <span className="px-2.5 py-1 rounded-full text-xs font-mono font-semibold bg-amber-50 text-amber-800 border border-amber-200 flex items-center gap-1" title="Dự án đã được duyệt hoàn thành. Chỉ Presale Lead mới có quyền điều chỉnh.">
+                          <Lock className="w-3 h-3 text-amber-600" />
+                          <span>Đã duyệt (Khóa)</span>
+                        </span>
+                      )}
                       {/* Update button placed directly in the Lead Intake card */}
-                      <button
-                        onClick={openEditModal}
-                        className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-mono font-semibold shadow-2xs transition-all"
-                      >
-                        <Edit3 className="w-3.5 h-3.5 text-brand-600" />
-                        <span>Chỉnh sửa (Update)</span>
-                      </button>
+                      {canEditLead && (
+                        <button
+                          onClick={openEditModal}
+                          className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-mono font-semibold shadow-2xs transition-all cursor-pointer"
+                        >
+                          <Edit3 className="w-3.5 h-3.5 text-brand-600" />
+                          <span>Chỉnh sửa (Update)</span>
+                        </button>
+                      )}
                     </div>
                   </div>
 
@@ -669,41 +994,85 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
                     {/* Left: Raw Intake */}
                     <div className="space-y-4">
                       <div className="flex items-center justify-between">
-                        <h3 className="text-sm font-bold text-slate-900 font-mono">
-                          Raw Client Intake Extract
-                        </h3>
+                        <div className="flex items-center gap-2">
+                          <h3 className="text-sm font-bold text-slate-900 font-mono">
+                            Raw Client Intake Extract
+                          </h3>
+                          {!isEditingRaw && canEditLead && (
+                            <button
+                              onClick={() => {
+                                setEditedRawContent(selectedProject.rawRfpContent || '');
+                                setIsEditingRaw(true);
+                              }}
+                              className="text-[11px] font-mono font-semibold text-brand-600 hover:text-brand-700 hover:underline flex items-center gap-1 cursor-pointer"
+                              title="Chỉnh sửa nội dung RFP thô để thẩm định lại BANT"
+                            >
+                              <Edit3 className="w-3 h-3" />
+                              <span>Sửa Raw RFP</span>
+                            </button>
+                          )}
+                        </div>
                         <span className="text-[10px] font-mono text-slate-400">
                           Nguồn: {selectedProject.source || 'INBOUND_EMAIL'}
                         </span>
                       </div>
 
-                      <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 font-mono text-xs text-slate-700 leading-relaxed max-h-48 overflow-y-auto whitespace-pre-wrap">
-                        {selectedProject.raw_rfp_content || '(Không có nội dung mô tả thô)'}
-                      </div>
+                      {isEditingRaw ? (
+                        <div className="space-y-2">
+                          <textarea
+                            value={editedRawContent}
+                            onChange={(e) => setEditedRawContent(e.target.value)}
+                            rows={6}
+                            placeholder="Nhập hoặc dán nội dung RFP thô từ khách hàng..."
+                            className="w-full p-3 rounded-2xl bg-white border border-brand-300 focus:border-brand-500 font-mono text-xs text-slate-800 leading-relaxed outline-none shadow-xs"
+                          />
+                          <div className="flex items-center justify-end gap-2">
+                            <button
+                              onClick={() => setIsEditingRaw(false)}
+                              disabled={isSavingRaw}
+                              className="px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
+                            >
+                              Hủy
+                            </button>
+                            <button
+                              onClick={() => void handleSaveRawContent()}
+                              disabled={isSavingRaw}
+                              className="px-4 py-1.5 rounded-xl bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold cursor-pointer shadow-xs transition-all flex items-center gap-1.5"
+                            >
+                              <Save className="w-3.5 h-3.5" />
+                              <span>{isSavingRaw ? 'Đang lưu...' : 'Lưu nội dung Raw'}</span>
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 font-mono text-xs text-slate-700 leading-relaxed max-h-48 overflow-y-auto whitespace-pre-wrap">
+                          {selectedProject.rawRfpContent || '(Không có nội dung mô tả thô)'}
+                        </div>
+                      )}
 
                       <div className="grid grid-cols-2 gap-3 text-xs font-mono">
                         <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
                           <span className="text-slate-400 text-[10px] block">CLIENT TIER / DOMAIN</span>
                           <span className="font-bold text-slate-800">
-                            {selectedProject.extracted_metadata?.clientIndustry || 'Chưa xác định'}
+                            {selectedProject.extractedMetadata?.clientIndustry || 'Chưa xác định'}
                           </span>
                         </div>
                         <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
                           <span className="text-slate-400 text-[10px] block">EST. VALUE</span>
                           <span className="font-bold text-brand-700">
-                            {selectedProject.extracted_metadata?.budgetUsd ? `$${selectedProject.extracted_metadata.budgetUsd.toLocaleString()} USD` : 'Chưa định'}
+                            {selectedProject.extractedMetadata?.budgetUsd ? `$${selectedProject.extractedMetadata.budgetUsd.toLocaleString()} USD` : 'Chưa định'}
                           </span>
                         </div>
                         <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
                           <span className="text-slate-400 text-[10px] block">TARGET SLA</span>
                           <span className="font-bold text-slate-800">
-                            {selectedProject.extracted_metadata?.target_sla || 'Chưa cấu hình'}
+                            {selectedProject.extractedMetadata?.target_sla || 'Chưa cấu hình'}
                           </span>
                         </div>
                         <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
                           <span className="text-slate-400 text-[10px] block">PEAK WORKLOAD</span>
                           <span className="font-bold text-brand-700">
-                            {selectedProject.extracted_metadata?.peak_workload || 'Chưa cấu hình'}
+                            {selectedProject.extractedMetadata?.peak_workload || 'Chưa cấu hình'}
                           </span>
                         </div>
                       </div>
@@ -715,34 +1084,47 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
                         <h3 className="text-sm font-bold text-slate-900 font-mono">
                           Qualification Engine Assessment
                         </h3>
-                        {selectedProject.extracted_metadata?.qualification && (
+                        {storedQualification && (
                           <span className="text-[10px] font-mono font-bold text-brand-700 bg-emerald-50 px-2 py-0.5 rounded border border-brand-200">
                             Đã Thẩm Định
                           </span>
                         )}
                       </div>
 
-                      {selectedProject.extracted_metadata?.qualification ? (
+                      {storedQualification ? (
                         <div className="p-4 rounded-2xl bg-emerald-50/70 border border-brand-200 space-y-2.5">
                           <div className="flex justify-between items-center text-xs font-mono">
                             <span className="font-bold text-brand-900 text-sm">
-                              Score: {selectedProject.extracted_metadata.qualification.qualification_score} / 100
+                              Score: {storedQualification.score} / 100
                             </span>
                             <span className="text-brand-700 font-bold">
-                              {selectedProject.extracted_metadata.qualification.readiness_level}
+                              {storedQualification.recommendation}
                             </span>
                           </div>
                           <p className="text-xs text-slate-700 leading-relaxed">
-                            {selectedProject.extracted_metadata.qualification.project_brief}
+                            {storedQualification.summary}
                           </p>
 
-                          {/* Breakdown tags */}
-                          {selectedProject.extracted_metadata.qualification.breakdown && (
-                            <div className="space-y-1.5 pt-2 border-t border-brand-200/60">
-                              {selectedProject.extracted_metadata.qualification.breakdown.slice(0, 3).map((item, idx) => (
-                                <div key={idx} className="text-[11px] font-mono text-slate-700 flex items-start gap-1.5">
-                                  <span className="text-brand-600 font-bold">•</span>
-                                  <span><strong>{item.title}:</strong> {item.detail}</span>
+                          {/* BANT pillars, each scored 0-25 by the qualification service */}
+                          <div className="space-y-1.5 pt-2 border-t border-brand-200/60">
+                            {BANT_PILLARS.map(pillar => (
+                              <div key={pillar} className="text-[11px] font-mono text-slate-700 flex items-start gap-1.5">
+                                <span className="text-brand-600 font-bold">•</span>
+                                <span>
+                                  <strong className="capitalize">{pillar}</strong> ({storedQualification.criteria[pillar].score}/25):{' '}
+                                  {storedQualification.criteria[pillar].assessment}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+
+                          {storedQualification.risks.length > 0 && (
+                            <div className="space-y-1 pt-2 border-t border-brand-200/60">
+                              <span className="text-[10px] font-bold text-amber-700 block">RỦI RO CẦN LÀM RÕ</span>
+                              {storedQualification.risks.map((risk, idx) => (
+                                <div key={idx} className="text-[11px] font-mono text-slate-600 flex items-start gap-1.5">
+                                  <AlertTriangle className="w-3 h-3 mt-0.5 shrink-0 text-amber-600" />
+                                  <span>{risk}</span>
                                 </div>
                               ))}
                             </div>
@@ -753,14 +1135,16 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
                           <div className="text-xs font-mono text-slate-500">
                             Dự án này chưa được chạy thẩm định Qualification Engine (BANT).
                           </div>
-                          <button
-                            onClick={handleQualifyActiveLead}
-                            disabled={isQualifying}
-                            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold transition-all shadow-xs"
-                          >
-                            <Zap className="w-3.5 h-3.5" />
-                            <span>{isQualifying ? 'Đang thẩm định...' : 'Chạy AI Thẩm Định BANT'}</span>
-                          </button>
+                          {!isPresaleConsultant && (
+                            <button
+                              onClick={handleQualifyActiveLead}
+                              disabled={isQualifying}
+                              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold transition-all shadow-xs"
+                            >
+                              <Zap className="w-3.5 h-3.5" />
+                              <span>{isQualifying ? 'Đang thẩm định...' : 'Chạy AI Thẩm Định BANT'}</span>
+                            </button>
+                          )}
                         </div>
                       )}
 
@@ -806,7 +1190,13 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
                 </p>
               </div>
             ) : (
-              <DiscoveryMeetingsTab onProceedToProposals={() => setActiveSubnav('Proposal Builder v2.4')} />
+              <DiscoveryMeetingsTab 
+                activeLeadId={selectedProjectId}
+                currentUserProjectRole={effectiveProjectRole}
+                isProjectLeader={isProjectLeader}
+                isDealCompleted={isDealCompleted}
+                onProceedToProposals={() => setActiveSubnav('Proposal Builder v2.4')} 
+              />
             )
           )}
 
@@ -834,19 +1224,22 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
                       Technical Deep Dive &amp; Technical Summary
                     </h2>
                     <p className="text-xs text-slate-500 mt-0.5">
-                      AI tổng hợp toàn bộ các session kỹ thuật thành một Technical Summary trực tiếp cấp dữ liệu cho Proposal Builder.
+                      Khung mẫu 6 mục cố định. Nội dung bên dưới là dữ liệu demo dựng sẵn trong trình duyệt — chưa được tổng hợp từ session kỹ thuật thật và không được lưu vào Proposal.
                     </p>
                   </div>
 
                   <button
                     onClick={() => {
                       setActiveSubnav('Proposal Builder v2.4');
-                      toast.success('Technical Summary synced directly to Proposal Builder!', 'Đồng bộ Discovery');
+                      toast.info(
+                        'Không có dữ liệu nào được đồng bộ. Nội dung 6 mục ở đây là mẫu tĩnh; hồ sơ 10 Sheets lấy từ API, không nhận thông tin này.',
+                        'Mở Proposal Builder'
+                      );
                     }}
                     className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-brand-500 hover:bg-brand-600 text-white text-xs font-semibold shadow-xs"
                   >
                     <Zap className="w-3.5 h-3.5" />
-                    <span>Sync to Proposal Builder →</span>
+                    <span>Mở Proposal Builder →</span>
                   </button>
                 </div>
 
@@ -944,6 +1337,10 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
               <ProposalStudioTab 
                 leadId={selectedProjectId} 
                 activeProject={selectedProject} 
+                currentUserProjectRole={effectiveProjectRole}
+                isProjectLeader={isProjectLeader}
+                proposalStatus={realProposal?.status}
+                onProposalUpdated={(p) => setRealProposal(p)}
               />
             )
           )}
@@ -970,12 +1367,12 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
               const totalComments = realSessions.reduce((acc, s) => acc + (s.commentCount || 0), 0);
 
               // Calculate real info completeness
-              const meta = selectedProject.extracted_metadata || {};
+              const meta = selectedProject.extractedMetadata || {};
               const checks = [
                 Boolean(meta.budgetUsd),
                 Boolean(meta.timelineWeeks),
                 Boolean(meta.techStack && meta.techStack.length > 0),
-                Boolean(selectedProject.requirements_summary || selectedProject.client_request_raw),
+                Boolean(meta.coreFunctionalModules?.length || meta.integrationsRequired?.length),
                 Boolean(realProposal)
               ];
               const completenessPercent = Math.round((checks.filter(Boolean).length / checks.length) * 100);
@@ -1037,7 +1434,7 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
                       <div>
                         <div className="flex items-center gap-2 mb-1">
                           <span className="text-[11px] font-mono font-bold px-2 py-0.5 rounded bg-brand-50 text-brand-700 border border-brand-200">
-                            {selectedProject.organization || 'DUT'}
+                            {organization?.name || 'Chưa rõ tổ chức'}
                           </span>
                           <span className="text-xs font-mono text-slate-400">
                             ID: {selectedProject.id.slice(0, 8)}...
@@ -1078,12 +1475,16 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
                     <div>
                       <div className="flex items-center gap-2 mb-3">
                         <span className="text-xs font-mono font-bold text-slate-700 uppercase tracking-wider">
-                          Dữ liệu Tương tác Thực tế (Portal Telemetry)
+                          Dữ liệu Tương tác Thực tế từ Portal
                         </span>
                         <span className="px-2 py-0.5 rounded-full text-[10px] font-mono bg-emerald-50 text-emerald-700 border border-emerald-200 font-semibold">
                           Live DB Signals
                         </span>
                       </div>
+                      <p className="text-[11px] text-slate-500 mb-3">
+                        Mỗi phiên portal chỉ lưu <strong>một timestamp lần truy cập gần nhất</strong> (giá trị
+                        cũ bị ghi đè): hệ thống không đếm số lượt xem và không giữ lịch sử truy cập.
+                      </p>
 
                       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
                         <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200/90 relative overflow-hidden">
@@ -1183,17 +1584,32 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
                                     {s.lastAccessedAt ? `Lần xem cuối: ${formatDateTime(s.lastAccessedAt)}` : 'Chưa mở link'}
                                   </div>
                                 </div>
-                                <div className="text-right shrink-0">
-                                  <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                                    s.revokedAt 
-                                      ? 'bg-rose-50 text-rose-700 border border-rose-200' 
-                                      : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                                  }`}>
-                                    {s.revokedAt ? 'Đã thu hồi' : 'Hoạt động'}
-                                  </span>
+                                <div className="text-right shrink-0 space-y-1">
+                                  <div>
+                                    <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                                      s.revokedAt 
+                                        ? 'bg-rose-50 text-rose-700 border border-rose-200' 
+                                        : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                    }`}>
+                                      {s.revokedAt ? 'Đã thu hồi' : 'Hoạt động'}
+                                    </span>
+                                  </div>
+                                  <div className="flex items-center justify-end gap-1 text-[10px] text-slate-500">
+                                    <MessageSquare className="w-3 h-3 text-slate-400" />
+                                    <span>{s.commentCount || 0} feedback</span>
+                                  </div>
                                 </div>
                               </div>
                             ))}
+                            {realProposal && (
+                              <button
+                                onClick={() => navigateTo('portal', { proposalId: realProposal.id })}
+                                className="w-full mt-1 py-2 px-3 rounded-xl bg-white hover:bg-emerald-50 border border-slate-200 text-brand-700 font-semibold text-xs flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                              >
+                                <span>Xem &amp; quản lý phản hồi tại Client Portal Desk</span>
+                                <ArrowRight className="w-3.5 h-3.5" />
+                              </button>
+                            )}
                           </div>
                         )}
                       </div>
@@ -1256,7 +1672,7 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
                         </p>
                       </div>
                       <span className="text-xs font-mono font-bold px-2.5 py-1 rounded-xl bg-brand-50 text-brand-700 border border-brand-200">
-                        BANT Score: {selectedProject.qualification_score !== null ? `${selectedProject.qualification_score}/100` : 'Chưa thẩm định'}
+                        BANT Score: {selectedProject.bantScore == null ? 'Chưa thẩm định' : `${selectedProject.bantScore}/100`}
                       </span>
                     </div>
 
@@ -1264,10 +1680,10 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
                       <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200">
                         <span className="text-[10px] text-slate-400 block font-bold">1. LEAD HEALTH</span>
                         <div className="text-xl font-bold text-brand-700 mt-1">
-                          {selectedProject.qualification_score !== null ? `${selectedProject.qualification_score}%` : 'N/A'}
+                          {selectedProject.bantScore == null ? 'N/A' : `${selectedProject.bantScore}%`}
                         </div>
                         <span className="text-[10px] text-emerald-700 font-semibold mt-0.5 block">
-                          {selectedProject.qualification_status || 'Chưa phân loại'}
+                          {storedQualification ? storedQualification.recommendation : 'Chưa phân loại'}
                         </span>
                       </div>
 
@@ -1409,11 +1825,11 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
 
                         <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 font-mono text-xs text-slate-700 leading-relaxed space-y-2">
                           <div className="text-slate-500 text-[10px] space-y-0.5">
-                            <div><strong>TO:</strong> {realSessions[0]?.clientEmail || `contact@${selectedProject.organization?.toLowerCase() || 'client'}.vn`}</div>
+                            <div><strong>TO:</strong> {realSessions[0]?.clientEmail || 'chưa có email khách hàng — hãy tạo phiên Portal'}</div>
                             <div><strong>SUBJECT:</strong> [Presaleee] Hồ sơ Kỹ thuật &amp; Kế hoạch phối hợp: {selectedProject.title}</div>
                           </div>
                           <div className="border-t border-slate-200 pt-2 space-y-2">
-                            <p>Kính gửi Quý đối tác / Ban Quản lý dự án {selectedProject.organization || ''},</p>
+                            <p>Kính gửi Quý đối tác / Ban Quản lý dự án {realSessions[0]?.clientName || selectedProject.title},</p>
                             <p>
                               Đội ngũ Presale xin chân thành cảm ơn Quý đơn vị đã cùng phối hợp làm rõ các yêu cầu kỹ thuật cho dự án <strong>"{selectedProject.title}"</strong>.
                             </p>
@@ -1451,6 +1867,24 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
                 </div>
               );
             })()
+          )}
+
+          {/* TAB 6: CÀI ĐẶT DỰ ÁN (PROJECT WORKSPACE SETTINGS) */}
+          {activeSubnav === 'Cài đặt Dự án' && selectedProject && (
+            <ProjectSettingsPanel
+              leadId={selectedProject.id}
+              onProjectUpdated={() => {
+                void fetchLeads().then((list) => setProjects(list)).catch(() => {});
+              }}
+              onProjectDeleted={() => {
+                setSelectedProjectId('');
+                setActiveSubnav('Intake & Scope');
+                void fetchLeads().then((list) => {
+                  setProjects(list);
+                  if (list.length > 0) setSelectedProjectId(list[0].id);
+                }).catch(() => {});
+              }}
+            />
           )}
 
         </div>
@@ -1500,12 +1934,14 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
                     onChange={(e) => setEditStatus(e.target.value)}
                     className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:outline-none focus:border-brand-500"
                   >
-                    <option value="NEW">NEW</option>
-                    <option value="QUALIFIED">QUALIFIED</option>
-                    <option value="IN_REVIEW">IN_REVIEW</option>
-                    <option value="APPROVED">APPROVED</option>
-                    <option value="REJECTED">REJECTED</option>
+                    <option value={selectedProject.status}>{selectedProject.status} (giữ nguyên)</option>
+                    {(LEAD_TRANSITIONS[selectedProject.status as LeadStatus] ?? []).map((next) => (
+                      <option key={next} value={next}>{next}</option>
+                    ))}
                   </select>
+                  <p className="mt-1 text-[10px] text-slate-400 font-sans">
+                    Chỉ những bước hợp lệ theo state machine mới được liệt kê; APPROVED cần điểm BANT đã lưu.
+                  </p>
                 </div>
                 <div>
                   <label className="block text-slate-700 font-semibold mb-1">
@@ -1605,6 +2041,249 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* PBAC: Project Members Modal */}
+      {selectedProject && (
+        <ProjectMembersModal
+          isOpen={isProjectMembersModalOpen}
+          onClose={() => setIsProjectMembersModalOpen(false)}
+          leadId={selectedProject.id}
+          leadTitle={selectedProject.title}
+          currentUserProjectRole={effectiveProjectRole}
+          isOrgAdmin={isOrgAdmin}
+          onMembersUpdated={() => {
+            loadProjects(selectedProject.id);
+          }}
+        />
+      )}
+
+      {/* GIAO DIỆN QUẢN LÝ DỰ ÁN KIỂU BLOCK (Project Block Manager Modal) */}
+      {isProjectSelectorModalOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in">
+          <div className="bg-white rounded-3xl border border-slate-200 shadow-2xl max-w-4xl w-full p-6 space-y-5 max-h-[90vh] flex flex-col">
+            
+            {/* Header */}
+            <div className="flex items-center justify-between pb-3 border-b border-slate-100 shrink-0">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-2xl bg-emerald-50 border border-brand-200 text-brand-600 flex items-center justify-center">
+                  <LayoutGrid className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                    <span>Quản lý &amp; Chọn Dự án Thao tác</span>
+                    <span className="text-xs font-mono font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">
+                      {projects.length} dự án
+                    </span>
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    Chọn nhanh dự án dạng khối (block) để chuyển đổi không gian làm việc AI Workspace
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => {
+                    setIsProjectSelectorModalOpen(false);
+                    onNavigateRfps?.();
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold cursor-pointer shadow-xs transition-all"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Tiếp nhận RFP mới</span>
+                </button>
+                <button
+                  onClick={() => setIsProjectSelectorModalOpen(false)}
+                  className="p-1.5 rounded-xl text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition-colors cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+            </div>
+
+            {/* Search filter */}
+            <div className="relative shrink-0">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                placeholder="Tìm kiếm dự án theo tên, lĩnh vực hoặc trạng thái..."
+                value={projectSearchTerm}
+                onChange={(e) => setProjectSearchTerm(e.target.value)}
+                className="w-full pl-9 pr-4 py-2 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:border-brand-500 text-xs font-medium text-slate-800 outline-none transition-all"
+              />
+            </div>
+
+            {/* Grid of Project Blocks */}
+            <div className="flex-1 overflow-y-auto min-h-0 pr-1">
+              {filteredProjects.length > 0 ? (
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
+                  {filteredProjects.map((p) => {
+                    const isSelected = p.id === selectedProjectId;
+                    const meta = (p.extractedMetadata as any) || {};
+                    const industry = meta.clientIndustry || 'Chung';
+                    const budget = meta.budgetUsd ? `$${Number(meta.budgetUsd).toLocaleString()} USD` : null;
+                    const hasBant = p.bantScore !== null && p.bantScore !== undefined;
+                    const canDeleteP = !isOrgAdmin && (p.myRoleInProject === 'PRESALE_LEAD' || p.createdBy === user?.id || p.assignedTo === user?.id);
+
+                    return (
+                      <div
+                        key={p.id}
+                        onClick={() => {
+                          handleSelectProject(p.id);
+                          setIsProjectSelectorModalOpen(false);
+                        }}
+                        className={`group relative p-4 rounded-2xl border transition-all cursor-pointer flex flex-col justify-between text-left ${
+                          isSelected
+                            ? 'bg-emerald-50/60 border-brand-500 shadow-md ring-2 ring-brand-500/20'
+                            : 'bg-white border-slate-200 hover:border-brand-300 hover:shadow-sm'
+                        }`}
+                      >
+                        {/* Top: Status & Active Indicator */}
+                        <div>
+                          <div className="flex items-center justify-between gap-2 mb-2">
+                            <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 border border-slate-200">
+                              {p.status}
+                            </span>
+                            <div className="flex items-center gap-1.5">
+                              {isSelected && (
+                                <span className="inline-flex items-center gap-1 text-[10px] font-mono font-bold text-brand-700 bg-brand-100/70 px-2 py-0.5 rounded-full">
+                                  <Check className="w-3 h-3 text-brand-700" />
+                                  Đang chọn
+                                </span>
+                              )}
+                              {canDeleteP && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    void handleDeleteLeadById(p.id, p.title);
+                                  }}
+                                  title="Xóa dự án này (Chỉ dành cho Presale Lead)"
+                                  className="p-1 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                            </div>
+                          </div>
+
+                          {/* Title */}
+                          <h4 className="text-sm font-bold text-slate-900 group-hover:text-brand-600 transition-colors line-clamp-2 leading-snug">
+                            {p.title}
+                          </h4>
+
+                          {/* Industry & Info */}
+                          <div className="mt-2 space-y-1 text-xs text-slate-500 font-mono">
+                            <div className="flex items-center gap-1.5 truncate">
+                              <Building2 className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                              <span className="truncate">{industry}</span>
+                            </div>
+                            {budget && (
+                              <div className="text-[11px] text-emerald-700 font-semibold">
+                                Ngân sách: {budget}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+
+                        {/* Bottom: BANT & Select action */}
+                        <div className="mt-3 pt-2.5 border-t border-slate-100 flex items-center justify-between text-xs">
+                          {hasBant ? (
+                            <span className="text-[11px] font-mono font-bold text-brand-700 bg-emerald-50 px-1.5 py-0.5 rounded border border-brand-200">
+                              BANT: {p.bantScore}/100
+                            </span>
+                          ) : (
+                            <span className="text-[10px] font-mono text-slate-400">
+                              Chưa chấm BANT
+                            </span>
+                          )}
+
+                          <span className={`text-xs font-semibold flex items-center gap-1 ${
+                            isSelected ? 'text-brand-700 font-bold' : 'text-slate-500 group-hover:text-brand-600'
+                          }`}>
+                            {isSelected ? 'Đang mở' : 'Chọn lead'}
+                            <ArrowRight className="w-3 h-3 group-hover:translate-x-0.5 transition-transform" />
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="p-8 text-center bg-slate-50 rounded-2xl border border-slate-200">
+                  <p className="text-xs font-mono text-slate-500">
+                    Không tìm thấy dự án nào phù hợp với từ khóa "{projectSearchTerm}".
+                  </p>
+                </div>
+              )}
+            </div>
+
+            {/* Footer */}
+            <div className="pt-3 border-t border-slate-100 flex justify-end shrink-0">
+              <button
+                onClick={() => setIsProjectSelectorModalOpen(false)}
+                className="px-4 py-2 rounded-xl border border-slate-200 hover:bg-slate-50 text-xs font-bold text-slate-600 cursor-pointer transition-colors"
+              >
+                Đóng
+              </button>
+            </div>
+
+          </div>
+        </div>
+      )}
+
+      {/* Rejection Feedback Modal for Presale Lead */}
+      {isRejectModalOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 space-y-4">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+              <div className="flex items-center gap-2 text-rose-600 font-bold text-sm">
+                <XCircle className="w-5 h-5 text-rose-600" />
+                <span>Từ Chối Proposal &amp; Yêu Cầu Chỉnh Sửa</span>
+              </div>
+              <button 
+                onClick={() => setIsRejectModalOpen(false)}
+                className="p-1 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <p className="text-xs text-slate-600 leading-relaxed">
+              Vui lòng cung cấp phản hồi (Feedback) chi tiết cho đội ngũ tư vấn (Presale Consultant). Nội dung này sẽ được ghim vào đầu Proposal để đội ngũ nắm bắt và sửa lại các sheet.
+            </p>
+
+            <div>
+              <label className="text-xs font-mono font-bold text-slate-700 block mb-1">
+                LÝ DO TỪ CHỐI &amp; YÊU CẦU CHỈNH SỬA:
+              </label>
+              <textarea
+                rows={4}
+                value={rejectionFeedback}
+                onChange={(e) => setRejectionFeedback(e.target.value)}
+                placeholder="Ví dụ: Cần rà soát lại WBS phân hệ thanh toán, bổ sung NFRs về SLA 99.999% và điều chỉnh ngân sách rate cards..."
+                className="w-full text-xs font-sans p-3 rounded-xl border border-slate-200 focus:outline-none focus:border-rose-500 bg-slate-50/50"
+              />
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+              <button
+                onClick={() => setIsRejectModalOpen(false)}
+                className="px-3 py-1.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-600 cursor-pointer"
+              >
+                Hủy
+              </button>
+              <button
+                onClick={handleConfirmRejectProposal}
+                disabled={isRejecting || !rejectionFeedback.trim()}
+                className="px-4 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white text-xs font-bold shadow-xs cursor-pointer"
+              >
+                {isRejecting ? 'Đang gửi...' : 'Xác Nhận Từ Chối'}
+              </button>
+            </div>
           </div>
         </div>
       )}

@@ -1,8 +1,10 @@
-import { ILLMGateway } from '../../domain/repositories/ILLMGateway.js';
+import { ILLMGateway, LLMTaskMode } from '../../domain/repositories/ILLMGateway.js';
 import { IProposalRepository } from '../../domain/repositories/IProposalRepository.js';
 import { ILeadRepository } from '../../domain/repositories/ILeadRepository.js';
 import { ConflictError, NotFoundError, ValidationError } from '../../domain/errors/AppError.js';
-import { STANDARD_PROPOSAL_SHEETS, ProposalSheet } from '../../domain/entities/Proposal.js';
+import { STANDARD_PROPOSAL_SHEETS, ProposalSheet, ProposalWithSheets } from '../../domain/entities/Proposal.js';
+import { RateCard } from '../../domain/entities/RateCard.js';
+import { deriveMonthlyRate } from '../../domain/services/calculatePricing.js';
 import { SearchHybridRAGUseCase } from './SearchHybridRAGUseCase.js';
 import { IMeetingRepository } from '../../domain/repositories/IMeetingRepository.js';
 import { IRateCardRepository } from '../../domain/repositories/IRateCardRepository.js';
@@ -36,6 +38,73 @@ function validateSheetNames(value: unknown): string[] {
   const unknown = names.find(name => !STANDARD_PROPOSAL_SHEETS.some(sheet => sheet.name === name));
   if (unknown) throw new ValidationError(`Unknown proposal sheet: ${unknown}.`);
   return names;
+}
+
+/** Every monetary figure comes from an organization rate card; an unmatched role fails the whole batch instead of inventing a rate. */
+function enrichTeamRolesWithRateCards(sheetData: Record<string, any>, activeCards: RateCard[]): void {
+  const roles = Array.isArray(sheetData.roles) ? sheetData.roles as Record<string, any>[] : [];
+  let teamCost = 0;
+  let effortTotal = 0;
+  for (const r of roles) {
+    const roleName = String(r.role || r.roleName || '').trim();
+    const level = r.level ? String(r.level).trim().toUpperCase() : undefined;
+    const matched = activeCards.find(c => c.roleName.trim().toLowerCase() === roleName.toLowerCase() && (!level || c.level === level))
+      || activeCards.find(c => c.roleName.trim().toLowerCase() === roleName.toLowerCase());
+    if (!matched) {
+      throw new ConflictError(`No active rate card matches role "${roleName}". No sheet data was saved.`);
+    }
+    const rate = (matched.monthlyRateUsd !== null && Number.isFinite(matched.monthlyRateUsd))
+      ? matched.monthlyRateUsd
+      : deriveMonthlyRate(matched);
+    if (rate === null || !Number.isFinite(rate) || rate <= 0) {
+      throw new ConflictError(`Rate card for role "${roleName}" has no usable monthly rate. No sheet data was saved.`);
+    }
+    const effort = Number(r.manMonths);
+    if (!Number.isFinite(effort) || effort <= 0) {
+      throw new ConflictError(`AI returned an invalid manMonths for role "${roleName}". No sheet data was saved.`);
+    }
+    r.monthlyRate = rate;
+    r.totalCost = Math.round(effort * rate);
+    teamCost += r.totalCost;
+    effortTotal += effort;
+  }
+  sheetData.totalTeamCost = teamCost;
+  sheetData.totalEffortManMonths = Math.round(effortTotal * 10) / 10;
+}
+
+/** Keeps the pricing semantics of GenerateProposalFromLeadUseCase: tax only when the existing sheet already defines it. */
+function recomputePricingFromTeam(proposal: ProposalWithSheets, teamData: Record<string, any>): Record<string, any> {
+  const prev = proposal.sheets.find(s => s.sheetName === 'Pricing & Quotation')?.sheetData || {};
+  const teamCost = Number(teamData.totalTeamCost) || 0;
+  const infraCost = Number(prev.infrastructureCost) || 0;
+  const contingencyCost = Number(prev.contingencyBuffer) || 0;
+  const taxPercentage = Number(prev.taxPercentage) || 0;
+  const subtotal = teamCost + infraCost;
+  const taxAmount = Math.round(subtotal * taxPercentage / 100);
+  const grandTotal = subtotal + taxAmount + contingencyCost;
+
+  const updated: Record<string, any> = {
+    ...prev,
+    currency: proposal.currency || 'USD',
+    teamCost,
+    subtotal,
+    taxPercentage,
+    taxAmount,
+    grandTotal,
+    totalEffortManMonths: teamData.totalEffortManMonths
+  };
+
+  if (Array.isArray(prev.paymentMilestones) && prev.paymentMilestones.length > 0) {
+    let allocated = 0;
+    updated.paymentMilestones = prev.paymentMilestones.map((pm: any, idx: number) => {
+      const amount = idx === prev.paymentMilestones.length - 1
+        ? grandTotal - allocated
+        : Math.round(grandTotal * (Number(pm.percentage) || 0) / 100);
+      allocated += amount;
+      return { ...pm, amount };
+    });
+  }
+  return updated;
 }
 
 export interface GenerateProposalSheetsInput {
@@ -97,13 +166,16 @@ export class GenerateProposalSheetsUseCase {
       const title = typeof chunk.metadata?.title === 'string' ? chunk.metadata.title : 'Knowledge reference';
       return `Reference ${index + 1}: ${title}\n${chunk.chunkContent}`;
     }).join('\n\n');
-    const roleCatalogue = sheetNames.includes('Team & Rate Cards')
-      ? (await this.rateCardRepository.listActive(input.organizationId, proposal.currency || undefined))
-        .map(card => `${card.roleName} [level=${card.level}, currency=${card.currency}]`)
-        .join('\n')
-      : '';
-    const generatedSheets: ProposalSheet[] = [];
+    const activeCards = sheetNames.includes('Team & Rate Cards')
+      ? await this.rateCardRepository.listActive(input.organizationId, proposal.currency || undefined)
+      : [];
+    const roleCatalogue = activeCards
+      .map(card => `${card.roleName} [level=${card.level}, currency=${card.currency}]`)
+      .join('\n');
+    const recomputePricing = sheetNames.includes('Team & Rate Cards') && !sheetNames.includes('Pricing & Quotation');
 
+    // Phase 1: generate and validate every sheet before any write, so a failure leaves the proposal untouched
+    const prepared: Array<{ name: string; order: number; sheetData: Record<string, unknown> }> = [];
     for (const name of sheetNames) {
       const definition = STANDARD_PROPOSAL_SHEETS.find(sheet => sheet.name === name)!;
       const existing = proposal.sheets.find(sheet => sheet.sheetName === name);
@@ -134,7 +206,7 @@ export class GenerateProposalSheetsUseCase {
         `Verified knowledge references:\n${referenceContext || '(No organization knowledge references found.)'}`,
         `Additional user instructions:\n${instructions || '(None)'}`
       ].join('\n\n');
-      const output = await this.llmGateway.generate({ taskMode: 5, prompt, temperature: 0.15, maxTokens: 2200 });
+      const output = await this.llmGateway.generate({ taskMode: LLMTaskMode.PROPOSAL_BUILDER, prompt, temperature: 0.15, maxTokens: 2200 });
       const sheetData = parseObject(output);
       if (name === 'Overview' && client) sheetData.clientName = client.companyName;
       if (name === 'Pricing & Quotation' && sheetData.grandTotal !== undefined &&
@@ -145,16 +217,42 @@ export class GenerateProposalSheetsUseCase {
         (typeof sheetData.totalWeeks !== 'number' || !Number.isInteger(sheetData.totalWeeks) || sheetData.totalWeeks < 1)) {
         throw new ConflictError('AI returned an invalid totalWeeks. The sheet was not saved.');
       }
+
+      if (name === 'Team & Rate Cards') {
+        enrichTeamRolesWithRateCards(sheetData, activeCards);
+      }
+      prepared.push({ name, order: definition.order, sheetData });
+    }
+
+    // Phase 2: persist the validated batch; pricing is recalculated only after the Team sheet is safely saved
+    const generatedSheets: ProposalSheet[] = [];
+    for (const item of prepared) {
       const saved = await this.proposalRepository.updateSheet(
         proposal.id,
         input.organizationId,
-        name,
-        definition.order,
-        sheetData,
+        item.name,
+        item.order,
+        item.sheetData,
         true
       );
       if (!saved) throw new NotFoundError('Proposal not found while saving generated content.');
       generatedSheets.push(saved);
+
+      const roles = item.sheetData.roles;
+      if (item.name === 'Team & Rate Cards' && recomputePricing && Array.isArray(roles) && roles.length > 0) {
+        const pricingDef = STANDARD_PROPOSAL_SHEETS.find(s => s.name === 'Pricing & Quotation')!;
+        const updatedPricing = recomputePricingFromTeam(proposal, item.sheetData);
+        const savedPricing = await this.proposalRepository.updateSheet(
+          proposal.id,
+          input.organizationId,
+          pricingDef.name,
+          pricingDef.order,
+          updatedPricing,
+          false
+        );
+        if (!savedPricing) throw new NotFoundError('Proposal not found while saving recalculated pricing.');
+        generatedSheets.push(savedPricing);
+      }
     }
 
     return {

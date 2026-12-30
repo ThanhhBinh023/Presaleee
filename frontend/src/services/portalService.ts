@@ -1,4 +1,4 @@
-import { apiDownload, apiRequest, apiRequestWithMeta } from './apiClient';
+import { apiDownload, apiFetchBlob, apiRequest, apiRequestWithMeta } from './apiClient';
 import type { ListMeta } from '../types/auth';
 import type {
   PortalComment,
@@ -60,16 +60,30 @@ export const portalStaffService = {
     apiRequest<void>(
       `${STAFF}/proposals/${encodeURIComponent(proposalId)}/portal-materials/${encodeURIComponent(materialId)}`,
       { method: 'DELETE' }
-    )
+    ),
+
+  listComments: async (proposalId: string, sessionId?: string): Promise<{ comments: PortalComment[]; meta: ListMeta | null }> => {
+    const query = sessionId ? `?sessionId=${encodeURIComponent(sessionId)}` : '';
+    const result = await apiRequestWithMeta<PortalComment[]>(
+      `${STAFF}/proposals/${encodeURIComponent(proposalId)}/portal-comments${query}`
+    );
+    return { comments: result.data ?? [], meta: result.meta };
+  }
 };
 
-function clientOpts(token: string, extra: { method?: 'GET' | 'POST'; body?: unknown; timeoutMs?: number } = {}) {
+function clientOpts(
+  token: string,
+  extra: { method?: 'GET' | 'POST'; body?: unknown; timeoutMs?: number; extraHeaders?: Record<string, string> } = {}
+) {
   return { ...extra, bearerToken: token, credentials: 'omit' as const };
 }
 
 export const portalClientService = {
-  getProposal: (proposalId: string, token: string) =>
-    apiRequest<PortalProposalView>(`${CLIENT}/${encodeURIComponent(proposalId)}`, clientOpts(token)),
+  getProposal: (proposalId: string, token: string, passcode?: string) =>
+    apiRequest<PortalProposalView>(
+      `${CLIENT}/${encodeURIComponent(proposalId)}`,
+      clientOpts(token, passcode ? { extraHeaders: { 'x-portal-passcode': passcode } } : {})
+    ),
 
   listComments: async (proposalId: string, token: string): Promise<PortalComment[]> => {
     const result = await apiRequestWithMeta<PortalComment[]>(
@@ -100,5 +114,8 @@ export const portalClientService = {
     ),
 
   exportPdf: (proposalId: string, token: string) =>
-    apiDownload(`${CLIENT}/${encodeURIComponent(proposalId)}/export-pdf`, 'proposal.pdf', 30_000, { bearerToken: token })
+    apiDownload(`${CLIENT}/${encodeURIComponent(proposalId)}/export-pdf`, 'proposal.pdf', 30_000, { bearerToken: token }),
+
+  getPdfBlob: (proposalId: string, token: string) =>
+    apiFetchBlob(`${CLIENT}/${encodeURIComponent(proposalId)}/export-pdf`, 30_000, { bearerToken: token })
 };

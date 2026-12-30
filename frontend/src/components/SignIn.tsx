@@ -5,8 +5,7 @@ import {
   Eye,
   EyeOff,
   ShieldCheck,
-  ArrowLeft,
-  KeyRound
+  ArrowLeft
 } from 'lucide-react';
 import { authService } from '../services/authService';
 import { useAuth } from '../hooks/useAuth';
@@ -40,17 +39,18 @@ export const SignIn: React.FC<SignInProps> = ({ onBackToHome, onLoginSuccess }) 
   const { login, register } = useAuth();
   const [mode, setMode] = useState<AuthMode>('signin');
   const [showPassword, setShowPassword] = useState(false);
-  const [email, setEmail] = useState('');
+  const [email, setEmail] = useState(() => localStorage.getItem('presaleee_saved_email') || 'ntbinh1@gmail.com');
   const [password, setPassword] = useState('');
+  const [rememberMe, setRememberMe] = useState(true);
   const [fullName, setFullName] = useState('');
   const [organizationName, setOrganizationName] = useState('');
   const [organizationDomain, setOrganizationDomain] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [requires2FA, setRequires2FA] = useState(false);
+  const [totpCode, setTotpCode] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [devResetUrl, setDevResetUrl] = useState<string | null>(null);
-  const [googleOAuthEnabled, setGoogleOAuthEnabled] = useState<boolean>(true);
-  const [isRedirectingGoogle, setIsRedirectingGoogle] = useState(false);
 
   useEffect(() => {
     const readOAuthError = () => {
@@ -67,30 +67,10 @@ export const SignIn: React.FC<SignInProps> = ({ onBackToHome, onLoginSuccess }) 
 
     readOAuthError();
     window.addEventListener('hashchange', readOAuthError);
-
-    let cancelled = false;
-    void authService
-      .oauthProviders()
-      .then((res) => {
-        if (!cancelled) setGoogleOAuthEnabled(Boolean(res.google));
-      })
-      .catch(() => {
-        // Keep button interactive if provider check fails; backend callback handles errors cleanly.
-      });
-
     return () => {
-      cancelled = true;
       window.removeEventListener('hashchange', readOAuthError);
     };
   }, []);
-
-  const handleGoogleSignIn = () => {
-    if (!googleOAuthEnabled || isSubmitting || isRedirectingGoogle) return;
-    setFormError(null);
-    setNotice(null);
-    setIsRedirectingGoogle(true);
-    window.location.assign(authService.getGoogleOAuthUrl());
-  };
 
   const switchMode = (next: AuthMode) => {
     setMode(next);
@@ -98,6 +78,8 @@ export const SignIn: React.FC<SignInProps> = ({ onBackToHome, onLoginSuccess }) 
     setNotice(null);
     setDevResetUrl(null);
     setPassword('');
+    setRequires2FA(false);
+    setTotpCode('');
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -108,18 +90,39 @@ export const SignIn: React.FC<SignInProps> = ({ onBackToHome, onLoginSuccess }) 
 
     try {
       if (mode === 'signin') {
-        await login({ email, password });
+        const res = await login({
+          email: email.trim(),
+          password,
+          ...(requires2FA && totpCode.trim() ? { totpCode: totpCode.trim() } : {})
+        });
+        if (res.requires2FA) {
+          setRequires2FA(true);
+          setNotice('Tài khoản đang bật xác thực 2 yếu tố (2FA). Vui lòng nhập mã 6 chữ số từ ứng dụng Authenticator.');
+          return;
+        }
+        if (rememberMe) {
+          localStorage.setItem('presaleee_saved_email', email.trim());
+        } else {
+          localStorage.removeItem('presaleee_saved_email');
+        }
         if (onLoginSuccess) onLoginSuccess();
       } else if (mode === 'register') {
-        await register({ email, password, fullName, organizationName, organizationDomain });
+        await register({ email: email.trim(), password, fullName: fullName.trim(), organizationName: organizationName.trim(), organizationDomain: organizationDomain.trim() });
         if (onLoginSuccess) onLoginSuccess();
       } else {
-        const result = await authService.forgotPassword(email);
+        const result = await authService.forgotPassword(email.trim());
         setNotice(result.message);
         if (result.resetUrl) setDevResetUrl(result.resetUrl);
       }
-    } catch (error) {
-      setFormError(error instanceof Error ? error.message : 'Something went wrong. Please try again.');
+    } catch (error: any) {
+      const msg = error?.message || '';
+      if (msg.includes('Failed to fetch') || msg.includes('NetworkError') || msg.includes('Cannot reach the API')) {
+        setFormError('Không thể kết nối đến máy chủ API (http://localhost:5000). Vui lòng kiểm tra lại dịch vụ backend.');
+      } else if (msg.includes('Invalid email or password') || error?.status === 401) {
+        setFormError('Email hoặc mật khẩu không chính xác. Vui lòng kiểm tra lại.');
+      } else {
+        setFormError(msg || 'Đăng nhập không thành công. Vui lòng thử lại.');
+      }
     } finally {
       setIsSubmitting(false);
     }
@@ -129,6 +132,23 @@ export const SignIn: React.FC<SignInProps> = ({ onBackToHome, onLoginSuccess }) 
     if (!devResetUrl) return;
     const hash = devResetUrl.split('#')[1];
     if (hash) window.location.hash = hash;
+  };
+
+  const handleGmailLogin = async () => {
+    setFormError(null);
+    setIsSubmitting(true);
+    try {
+      const res = await authService.getGoogleAuthUrl(window.location.origin);
+      if (res?.url) {
+        window.location.href = res.url;
+      } else {
+        setFormError('Không nhận được đường dẫn đăng nhập Gmail.');
+        setIsSubmitting(false);
+      }
+    } catch (err: any) {
+      setFormError(err?.message || 'Đăng nhập bằng Gmail hiện chưa khả dụng.');
+      setIsSubmitting(false);
+    }
   };
 
   const copy = modeCopy[mode];
@@ -186,46 +206,6 @@ export const SignIn: React.FC<SignInProps> = ({ onBackToHome, onLoginSuccess }) 
                   [dev] Open reset link
                 </button>
               )}
-            </div>
-          )}
-
-          {/* Google OAuth 2.0 */}
-          {mode === 'signin' && (
-            <button
-              type="button"
-              onClick={handleGoogleSignIn}
-              disabled={!googleOAuthEnabled || isSubmitting || isRedirectingGoogle}
-              title={googleOAuthEnabled ? 'Sign in with Google' : 'Set GOOGLE_OAUTH_CLIENT_ID and GOOGLE_OAUTH_CLIENT_SECRET in backend/.env'}
-              className={
-                googleOAuthEnabled
-                  ? 'w-full flex items-center justify-center gap-3 px-4 py-3 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-sm font-medium transition-colors shadow-sm disabled:opacity-60 disabled:cursor-not-allowed'
-                  : 'w-full flex items-center justify-center gap-3 px-4 py-3 rounded-xl border border-slate-200 bg-slate-50/60 text-slate-400 text-sm font-medium cursor-not-allowed'
-              }
-            >
-              <svg className={`w-4 h-4 shrink-0 ${googleOAuthEnabled ? '' : 'opacity-40'}`} viewBox="0 0 24 24" aria-hidden="true">
-                <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.8-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17z" />
-                <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.1-6.72-4.93H1.26v3.15C3.27 21.41 7.33 24 12 24z" />
-                <path fill="#FBBC05" d="M5.28 14.27c-.25-.72-.38-1.49-.38-2.27s.13-1.55.38-2.27V6.58H1.26C.46 8.16 0 9.98 0 12s.46 3.84 1.26 5.42l4.02-3.15z" />
-                <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.33 0 3.27 2.59 1.26 6.58l4.02 3.15c.95-2.83 3.6-4.98 6.72-4.98z" />
-              </svg>
-              <span>
-                {isRedirectingGoogle
-                  ? 'Redirecting to Google...'
-                  : googleOAuthEnabled
-                    ? 'Continue with Google'
-                    : 'Continue with Google (not configured)'}
-              </span>
-            </button>
-          )}
-
-          {mode === 'signin' && (
-            <div className="relative my-6 text-center">
-              <div className="absolute inset-0 flex items-center">
-                <div className="w-full border-t border-slate-200"></div>
-              </div>
-              <span className="relative px-3 bg-white text-[11px] font-mono font-semibold tracking-wider text-slate-400 uppercase">
-                OR CONTINUE WITH EMAIL
-              </span>
             </div>
           )}
 
@@ -336,6 +316,39 @@ export const SignIn: React.FC<SignInProps> = ({ onBackToHome, onLoginSuccess }) 
               </div>
             )}
 
+            {mode === 'signin' && requires2FA && (
+              <div className="p-3.5 rounded-xl border border-brand-200 bg-emerald-50/70 space-y-1.5">
+                <label htmlFor="totpCode" className="text-xs font-mono font-bold text-brand-900 uppercase block">
+                  Mã xác thực 2FA (6 chữ số)
+                </label>
+                <input
+                  id="totpCode"
+                  type="text"
+                  inputMode="numeric"
+                  required
+                  maxLength={6}
+                  value={totpCode}
+                  onChange={(e) => setTotpCode(e.target.value)}
+                  placeholder="123456"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-brand-300 bg-white text-slate-900 text-base font-mono tracking-widest text-center focus:outline-none focus:border-brand-600"
+                />
+              </div>
+            )}
+
+            {mode === 'signin' && (
+              <div className="flex items-center justify-between text-xs pt-1">
+                <label className="flex items-center gap-2 cursor-pointer select-none text-slate-600">
+                  <input
+                    type="checkbox"
+                    checked={rememberMe}
+                    onChange={(e) => setRememberMe(e.target.checked)}
+                    className="w-4 h-4 rounded text-brand-600 focus:ring-brand-500 border-slate-300"
+                  />
+                  <span>Ghi nhớ tài khoản trên thiết bị này</span>
+                </label>
+              </div>
+            )}
+
             <div className="pt-2">
               <button
                 type="submit"
@@ -351,11 +364,14 @@ export const SignIn: React.FC<SignInProps> = ({ onBackToHome, onLoginSuccess }) 
               <div className="pt-1">
                 <button
                   type="button"
-                  disabled
-                  className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border border-slate-200 bg-slate-50/70 text-slate-400 text-xs font-mono cursor-not-allowed"
+                  onClick={() => void handleGmailLogin()}
+                  disabled={isSubmitting}
+                  className="w-full flex items-center justify-center gap-2.5 px-4 py-2.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold shadow-2xs transition-all cursor-pointer disabled:opacity-60"
                 >
-                  <KeyRound className="w-3.5 h-3.5" />
-                  <span>SAML / Enterprise SSO - chưa hỗ trợ</span>
+                  <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                    <path fill="#EA4335" d="M12 10.2v3.9h5.4c-.2 1.3-1.5 3.8-5.4 3.8-3.3 0-6-2.7-6-6s2.7-6 6-6c1.9 0 3.1.8 3.8 1.5l2.6-2.5C16.8 3.4 14.6 2.5 12 2.5 6.8 2.5 2.5 6.8 2.5 12s4.3 9.5 9.5 9.5c5.5 0 9.1-3.9 9.1-9.3 0-.6-.1-1.1-.2-1.6H12z" />
+                  </svg>
+                  <span>Đăng nhập bằng Gmail (Google)</span>
                 </button>
               </div>
             )}

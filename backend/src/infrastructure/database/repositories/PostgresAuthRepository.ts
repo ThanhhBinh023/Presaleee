@@ -35,7 +35,8 @@ export class PostgresAuthRepository implements IAuthRepository {
        FROM users WHERE lower(email) = $1 LIMIT 1;`,
       [email]
     );
-    return result.rows[0] ? mapUser(result.rows[0]) : null;
+    if (!result.rows[0]) return null;
+    return mapUser(result.rows[0]);
   }
 
   async findUserById(id: string): Promise<AuthUser | null> {
@@ -44,7 +45,8 @@ export class PostgresAuthRepository implements IAuthRepository {
        FROM users WHERE id = $1 LIMIT 1;`,
       [id]
     );
-    return result.rows[0] ? mapUser(result.rows[0]) : null;
+    if (!result.rows[0]) return null;
+    return mapUser(result.rows[0]);
   }
 
   async findUserByOAuth(provider: string, providerUserId: string): Promise<AuthUser | null> {

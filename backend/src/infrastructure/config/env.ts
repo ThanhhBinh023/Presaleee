@@ -17,6 +17,9 @@ export interface AppConfig {
   authCookieSameSite: 'strict' | 'lax' | 'none';
   frontendUrl: string;
   passwordResetTokenTtlMinutes: number;
+  supabaseUrl: string;
+  supabaseAnonKey: string;
+  googleClientId: string;
   googleOAuthClientId: string;
   googleOAuthClientSecret: string;
   googleOAuthRedirectUri: string;
@@ -48,6 +51,9 @@ export const env: AppConfig = {
   authCookieSameSite: cookieSameSite as AppConfig['authCookieSameSite'],
   frontendUrl: process.env.FRONTEND_URL || process.env.RENDER_EXTERNAL_URL || 'http://localhost:5173',
   passwordResetTokenTtlMinutes,
+  supabaseUrl: (process.env.SUPABASE_URL || '').replace(/\/$/, ''),
+  supabaseAnonKey: process.env.SUPABASE_ANON_KEY || '',
+  googleClientId: process.env.GOOGLE_CLIENT_ID || '',
   googleOAuthClientId: process.env.GOOGLE_OAUTH_CLIENT_ID || '',
   googleOAuthClientSecret: process.env.GOOGLE_OAUTH_CLIENT_SECRET || '',
   googleOAuthRedirectUri:

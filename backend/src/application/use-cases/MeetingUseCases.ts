@@ -14,8 +14,14 @@ export class CreateMeetingUseCase {
     const lead = await this.leadRepository.findById(requiredUuid(input.leadId, 'leadId'), { organizationId: input.organizationId });
     if (!lead) throw new NotFoundError('Lead not found.');
     const meeting = await this.meetingRepository.create({
-      leadId: lead.id, organizationId: input.organizationId, createdBy: input.userId,
-      title: input.title, meetingDate: input.meetingDate ?? new Date().toISOString(), attendees: input.attendees
+      leadId: lead.id,
+      organizationId: input.organizationId,
+      createdBy: input.userId,
+      title: input.title,
+      meetingDate: input.meetingDate ?? new Date().toISOString(),
+      attendees: input.attendees,
+      rawTranscript: input.rawTranscript ?? null,
+      sourceTool: input.sourceTool || 'MANUAL'
     });
     if (!meeting) throw new NotFoundError('Lead not found.');
     return meeting;

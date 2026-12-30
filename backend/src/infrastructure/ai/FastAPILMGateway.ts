@@ -8,18 +8,18 @@ const SYSTEM_PROMPTS: Record<number, string> = {
   [LLMTaskMode.LEAD_INTAKE]:
     "You are an expert IT Presale Solutions Architect. Extract strictly valid JSON from the client request. Return ONLY the raw JSON object without markdown formatting, code fences, or explanations.",
   [LLMTaskMode.MEETING_ASSISTANT]:
-    "You are an expert AI Presale Meeting Assistant for 'Presaleee'. Clean, normalize, and distill raw meeting transcripts into structured notes with Key Discussion Points, Clarified Requirements, Action Items & Ownership, and Open Questions.",
+    "You are an expert AI Presale Meeting Assistant for 'Presaleee'. Clean, normalize, and distill raw meeting transcripts into structured JSON notes with summary, technicalSummary, decisions, actionItems, openQuestions, and gapAnalysis. Return ONLY strictly valid raw JSON without markdown fences.",
   [LLMTaskMode.GAP_ANALYSIS]:
-    "You are a senior IT Presale Consultant for 'Presaleee'. Analyze gaps in client requirements against a complete 10-sheet proposal and suggest sharp proactive follow-up questions.",
+    "You are a senior IT Presale Consultant for 'Presaleee'. Analyze gaps in client requirements against a complete 10-sheet proposal and suggest sharp proactive follow-up questions. Return ONLY valid JSON.",
   [LLMTaskMode.LEAD_QUALIFICATION]:
-    "You are a Commercial Presale Director for 'Presaleee'. Qualify this lead using the BANT framework (0-100 score) with detailed risk evaluation.",
+    "You are a Commercial Presale Director for 'Presaleee'. Qualify this lead using the BANT framework (0-100 score) with detailed risk evaluation. Return ONLY a single strictly valid raw JSON object without markdown code fences or commentary.",
   [LLMTaskMode.PROPOSAL_BUILDER]:
     "You are a Lead Proposal Architect for 'Presaleee'. Synthesize a comprehensive executive overview for the technical proposal.",
   [LLMTaskMode.TECH_ARCHITECTURE]:
     "You are a Principal Solutions Architect for 'Presaleee'. Provide technical architecture, stack justification, and NFRs."
 };
 
-export const GEMINI_CANDIDATE_MODELS = ['gemini-3-flash-preview', 'gemini-3.1-flash-lite'] as const;
+export const GEMINI_CANDIDATE_MODELS = ['gemini-3-flash-preview', 'gemini-3.1-flash-lite', 'gemini-2.5-flash'] as const;
 
 export class FastAPILMGateway implements ILLMGateway {
   private readonly baseUrl: string;
@@ -63,8 +63,17 @@ export class FastAPILMGateway implements ILLMGateway {
 
       const duration = Date.now() - fastApiStart;
       if (response.data && typeof response.data.output === 'string' && response.data.output.trim().length > 0) {
-        console.log(`[FastAPILMGateway] FastAPI request completed successfully in ${duration}ms.`);
-        return response.data.output.trim();
+        const trimmed = response.data.output.trim();
+        const expectsJson = [
+          LLMTaskMode.LEAD_INTAKE,
+          LLMTaskMode.LEAD_QUALIFICATION,
+          LLMTaskMode.MEETING_ASSISTANT
+        ].includes(options.taskMode);
+        if (!expectsJson || (trimmed.includes('{') && trimmed.includes('}'))) {
+          console.log(`[FastAPILMGateway] FastAPI request completed successfully in ${duration}ms.`);
+          return trimmed;
+        }
+        console.warn(`[FastAPILMGateway] FastAPI returned non-JSON for JSON taskMode=${options.taskMode}. Falling back to Gemini.`);
       }
     } catch (err: any) {
       const duration = Date.now() - fastApiStart;
@@ -85,13 +94,20 @@ export class FastAPILMGateway implements ILLMGateway {
               timeoutHandle = setTimeout(() => reject(new Error(`Timeout on model ${model} after 45000ms`)), 45000);
             });
 
+            const expectsJson = [
+              LLMTaskMode.LEAD_INTAKE,
+              LLMTaskMode.LEAD_QUALIFICATION,
+              LLMTaskMode.MEETING_ASSISTANT
+            ].includes(options.taskMode);
+
             const generatePromise = client.models.generateContent({
               model,
               contents: options.prompt,
               config: {
                 systemInstruction,
                 temperature: options.temperature ?? 0.2,
-                maxOutputTokens: options.maxTokens ?? 2000
+                maxOutputTokens: Math.max(options.maxTokens ?? 2000, expectsJson ? 2800 : 2000),
+                ...(expectsJson ? { responseMimeType: 'application/json' } : {})
               }
             });
             // Prevent unhandled rejection if timeoutPromise settles first

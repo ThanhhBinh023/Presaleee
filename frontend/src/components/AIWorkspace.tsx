@@ -657,7 +657,7 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
                   { name: 'Technical Sessions' },
                   { name: 'Proposal Builder v2.4', icon: FileText },
                   { name: 'Client Intelligence' },
-                  { name: 'Cài đặt Dự án', icon: Settings },
+                  ...(isProjectLeader ? [{ name: 'Cài đặt Dự án', icon: Settings }] : []),
                 ].map((tab, idx) => {
                   const isTabActive = activeSubnav === tab.name;
                   const Icon = tab.icon;
@@ -868,7 +868,7 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
                     </span>
                   ) : (
                     <>
-                      {selectedProject && !isPresaleConsultant && (
+                      {selectedProject && (isProjectLeader || isSalesRep) && (
                         <button
                           onClick={handleQualifyActiveLead}
                           disabled={isQualifying}
@@ -879,14 +879,16 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
                         </button>
                       )}
 
-                      <button
-                        onClick={onNavigateRfps}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-mono font-semibold transition-all"
-                        title="Chuyển sang RFPs & Specs để chạy AI Intake"
-                      >
-                        <Sparkles className="w-3.5 h-3.5 text-brand-600" />
-                        <span>Chạy AI Intake</span>
-                      </button>
+                      {isProjectLeader && (
+                        <button
+                          onClick={onNavigateRfps}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-mono font-semibold transition-all"
+                          title="Chuyển sang RFPs & Specs để chạy AI Intake"
+                        >
+                          <Sparkles className="w-3.5 h-3.5 text-brand-600" />
+                          <span>Chạy AI Intake</span>
+                        </button>
+                      )}
                     </>
                   )}
                 </div>
@@ -998,14 +1000,14 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
                           <h3 className="text-sm font-bold text-slate-900 font-mono">
                             Raw Client Intake Extract
                           </h3>
-                          {!isEditingRaw && canEditLead && (
+                          {!isEditingRaw && isProjectLeader && (
                             <button
                               onClick={() => {
                                 setEditedRawContent(selectedProject.rawRfpContent || '');
                                 setIsEditingRaw(true);
                               }}
                               className="text-[11px] font-mono font-semibold text-brand-600 hover:text-brand-700 hover:underline flex items-center gap-1 cursor-pointer"
-                              title="Chỉnh sửa nội dung RFP thô để thẩm định lại BANT"
+                              title="Chỉnh sửa nội dung RFP thô"
                             >
                               <Edit3 className="w-3 h-3" />
                               <span>Sửa Raw RFP</span>
@@ -1135,7 +1137,7 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
                           <div className="text-xs font-mono text-slate-500">
                             Dự án này chưa được chạy thẩm định Qualification Engine (BANT).
                           </div>
-                          {!isPresaleConsultant && (
+                          {(isProjectLeader || isSalesRep) && (
                             <button
                               onClick={handleQualifyActiveLead}
                               disabled={isQualifying}
@@ -1869,8 +1871,8 @@ export const AIWorkspace: React.FC<AIWorkspaceProps> = ({
             })()
           )}
 
-          {/* TAB 6: CÀI ĐẶT DỰ ÁN (PROJECT WORKSPACE SETTINGS) */}
-          {activeSubnav === 'Cài đặt Dự án' && selectedProject && (
+          {/* TAB 6: CÀI ĐẶT DỰ ÁN (PROJECT WORKSPACE SETTINGS - CHỈ PRESALE_LEAD) */}
+          {activeSubnav === 'Cài đặt Dự án' && selectedProject && isProjectLeader && (
             <ProjectSettingsPanel
               leadId={selectedProject.id}
               onProjectUpdated={() => {

@@ -1,5 +1,5 @@
 import { AUDIT_RESULT_STATUSES, AuditResultStatus } from '../../domain/entities/AuditLog.js';
-import { isoTimestamp, optionalEnum, optionalUuid, pagination, requiredText } from '../services/RequestValidation.js';
+import { isoTimestamp, optionalEnum, pagination, requiredText } from '../services/RequestValidation.js';
 
 /** Audit log filters after the presentation boundary has validated them. */
 export interface ListAuditLogsQueryDTO {
@@ -18,10 +18,10 @@ export interface ListAuditLogsQueryDTO {
 export function parseListAuditLogsQuery(query: Record<string, unknown>): ListAuditLogsQueryDTO {
   const page = pagination(query.page, 'page', 100_000, 1);
   const limit = pagination(query.limit, 'limit', 200, 50);
-  const entityId = optionalUuid(query.entityId, 'entityId') || undefined;
-  const actorId = optionalUuid(query.actorId, 'actorId') || undefined;
   const optionalText = (value: unknown, field: string): string | undefined =>
     value === undefined || value === '' ? undefined : requiredText(value, field, 100);
+  const entityId = optionalText(query.entityId, 'entityId');
+  const actorId = optionalText(query.actorId, 'actorId');
   const action = optionalText(query.action, 'action');
   const entityType = optionalText(query.entityType, 'entityType');
   const resultStatus = optionalEnum(query.resultStatus, AUDIT_RESULT_STATUSES, 'resultStatus');

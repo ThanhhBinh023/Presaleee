@@ -25,15 +25,21 @@ export function createMeetingRouter(controller: MeetingController): Router {
   // Alias POST /:meetingId/inspect (used by DiscoveryMeetingsTab)
   router.post('/:meetingId/inspect', async (req, res, next) => {
     try {
-      if (req.body?.rawTranscript) {
+      if (typeof req.body?.rawTranscript === 'string' && req.body.rawTranscript.trim()) {
         await (controller as any).verifyWriteAccessForMeeting(req, req.params.meetingId);
         const { organizationId } = (req as any).auth || {};
-        await (controller as any).transcriptUseCase.execute(
-          req.params.meetingId,
-          organizationId,
-          req.body.rawTranscript,
-          false
-        );
+        const existing = await (controller as any).getUseCase.execute(req.params.meetingId, organizationId);
+        const incoming = req.body.rawTranscript.trim();
+        const stored = (existing?.rawTranscript || '').trim();
+        // Only save transcript if the meeting is still OPEN and transcript actually changed (or was empty)
+        if (existing?.status === 'OPEN' && incoming !== stored) {
+          await (controller as any).transcriptUseCase.execute(
+            req.params.meetingId,
+            organizationId,
+            incoming,
+            false
+          );
+        }
       }
       return controller.analyze(req, res, next);
     } catch (error) {

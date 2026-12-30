@@ -8,6 +8,8 @@ export interface CreateMeetingInput extends MeetingScope {
   title: string;
   meetingDate: string;
   attendees: MeetingAttendee[];
+  rawTranscript?: string | null;
+  sourceTool?: string;
 }
 
 export interface IMeetingRepository {

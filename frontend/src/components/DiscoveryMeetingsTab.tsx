@@ -29,7 +29,6 @@ import {
 import type { LeadItem } from '../services/leadService';
 import { fetchLeads } from '../services/leadService';
 import { settingsService } from '../services/settingsService';
-import { navigateTo } from '../navigation';
 import type { ExternalIntegrations } from '../types/settings';
 import type { UserRole } from '../types/auth';
 
@@ -55,7 +54,7 @@ export const DiscoveryMeetingsTab: React.FC<DiscoveryMeetingsTabProps> = ({
     ? currentUserProjectRole === 'VIEWER' 
     : (isProjectLeader ? false : user?.role === 'VIEWER');
   const isSalesRep = currentUserProjectRole === 'SALES_REP' || (!currentUserProjectRole && user?.role === 'SALES_REP');
-  const canModifyMeeting = !isViewer && !isSalesRep && (!isDealCompleted || isProjectLeader);
+  const canModifyMeeting = Boolean(isSalesRep) && !isDealCompleted;
   const canCreateMeeting = canModifyMeeting;
   const [leads, setLeads] = useState<LeadItem[]>([]);
   const [selectedLeadId, setSelectedLeadId] = useState<string>('');
@@ -814,73 +813,32 @@ export const DiscoveryMeetingsTab: React.FC<DiscoveryMeetingsTabProps> = ({
                 </select>
               </div>
 
-              {/* Auto-Transcript Integration Option */}
-              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="font-bold text-slate-800 flex items-center gap-1.5">
-                    <Video className="w-3.5 h-3.5 text-brand-600" />
-                    <span>Tích hợp &amp; Transcript Tự động</span>
-                  </span>
-                  {currentToolIntegration ? (
-                    currentToolIntegration.connected ? (
-                      <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-bold">
-                        Đã kết nối: {currentToolIntegration.accountEmail || currentToolIntegration.label}
-                      </span>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setShowCreateModal(false);
-                          navigateTo('settings', { tab: 'integrations' });
-                        }}
-                        className="text-[11px] font-semibold text-brand-700 hover:underline cursor-pointer"
-                      >
-                        Chưa kết nối {currentToolIntegration.label} → Cài đặt Tích hợp
-                      </button>
-                    )
-                  ) : null}
-                </div>
-
-                <label className="flex items-center gap-2 text-[11px] font-sans text-slate-700 cursor-pointer">
+              {/* Upload Transcript File */}
+              <div className="flex items-center justify-between gap-3">
+                <label className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-brand-300 bg-emerald-50 hover:bg-emerald-100 text-brand-800 font-sans font-semibold text-xs cursor-pointer transition-colors">
+                  <FileText className="w-4 h-4" />
+                  <span>Nạp file Transcript (.vtt/.srt/.txt)</span>
                   <input
-                    type="checkbox"
-                    checked={autoExtractTranscript}
-                    onChange={(e) => setAutoExtractTranscript(e.target.checked)}
-                    className="rounded text-brand-600"
+                    type="file"
+                    accept=".vtt,.srt,.txt"
+                    className="hidden"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (!file) return;
+                      const reader = new FileReader();
+                      reader.onload = () => {
+                        const raw = String(reader.result || '');
+                        setNewTranscript(cleanTranscriptText(raw));
+                        toast.info(`Đã nạp transcript từ "${file.name}".`, 'Nạp Transcript');
+                      };
+                      reader.readAsText(file);
+                      e.target.value = '';
+                    }}
                   />
-                  <span>Tự động làm sạch &amp; chạy AI rút trích Transcript (Auto-Transcript) ngay khi tạo</span>
                 </label>
-
-                <div className="flex flex-wrap items-center gap-2 pt-0.5">
-                  <input
-                    type="url"
-                    value={meetingUrl}
-                    onChange={(e) => setMeetingUrl(e.target.value)}
-                    placeholder="Link phòng họp / ghi âm (Google Meet, Zoom, Teams)..."
-                    className="flex-1 min-w-[200px] px-3 py-1.5 rounded-lg bg-white border border-slate-300 text-slate-800 font-sans text-[11px]"
-                  />
-                  <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-brand-300 bg-emerald-50 hover:bg-emerald-100 text-brand-800 font-sans font-semibold text-[11px] cursor-pointer">
-                    <FileText className="w-3.5 h-3.5" />
-                    <span>Nạp file Transcript (.vtt/.srt/.txt)</span>
-                    <input
-                      type="file"
-                      accept=".vtt,.srt,.txt"
-                      className="hidden"
-                      onChange={(e) => {
-                        const file = e.target.files?.[0];
-                        if (!file) return;
-                        const reader = new FileReader();
-                        reader.onload = () => {
-                          const raw = String(reader.result || '');
-                          setNewTranscript(autoExtractTranscript ? cleanTranscriptText(raw) : raw);
-                          toast.info(`Đã nạp transcript từ "${file.name}".`, 'Auto-Transcript');
-                        };
-                        reader.readAsText(file);
-                        e.target.value = '';
-                      }}
-                    />
-                  </label>
-                </div>
+                <span className="text-[11px] font-sans text-slate-400">
+                  Hỗ trợ .vtt, .srt, .txt (tự động lọc timestamp)
+                </span>
               </div>
 
               <div>

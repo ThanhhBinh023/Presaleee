@@ -24,15 +24,21 @@ const ACTION_SUGGESTIONS = [
   'LEAD_UPDATED',
   'LEAD_STATUS_CHANGED',
   'LEAD_QUALIFIED',
+  'BANT_QUALIFIED',
   'LEAD_DELETED',
+  'MEETING_INSPECTED',
+  'RAG_SEARCH',
+  'AI_GENERATE_PROPOSAL',
   'PROPOSAL_STATUS_CHANGED',
   'PROPOSAL_SUBMITTED_FOR_REVIEW',
+  'PROPOSAL_APPROVED',
+  'PROPOSAL_REJECTED',
   'PROPOSAL_SHARED_WITH_CLIENT',
   'CLIENT_PORTAL_SESSION_CREATED',
   'CLIENT_PORTAL_SESSION_REVOKED'
 ];
 
-const ENTITY_TYPE_SUGGESTIONS = ['client', 'user', 'rate_card', 'lead', 'proposal'];
+const ENTITY_TYPE_SUGGESTIONS = ['lead', 'proposal', 'meeting', 'client', 'user', 'rate_card', 'knowledge_doc'];
 
 const FILTER_DEBOUNCE_MS = 400;
 
@@ -157,32 +163,34 @@ export const AuditLog: React.FC<AuditLogProps> = ({ onBackToOverview }) => {
             </label>
             <label className={labelClass}>
               ENTITY TYPE
-              <input
-                list="audit-entity-suggestions"
+              <select
                 value={filters.entityType}
                 onChange={(e) => setFilters({ ...filters, entityType: e.target.value })}
-                placeholder="client"
-                maxLength={100}
                 className={inputClass}
-              />
+              >
+                <option value="">Any</option>
+                {ENTITY_TYPE_SUGGESTIONS.map((value) => (
+                  <option key={value} value={value}>{value}</option>
+                ))}
+              </select>
             </label>
             <label className={labelClass}>
               ENTITY ID
               <input
                 value={filters.entityId}
                 onChange={(e) => setFilters({ ...filters, entityId: e.target.value })}
-                placeholder="uuid"
-                maxLength={36}
+                placeholder="UUID hoặc tiền tố ID..."
+                maxLength={100}
                 className={inputClass}
               />
             </label>
             <label className={labelClass}>
-              ACTOR ID
+              ACTOR (NAME / EMAIL / ID)
               <input
                 value={filters.actorId}
                 onChange={(e) => setFilters({ ...filters, actorId: e.target.value })}
-                placeholder="uuid"
-                maxLength={36}
+                placeholder="Tên, email hoặc UUID..."
+                maxLength={100}
                 className={inputClass}
               />
             </label>
@@ -236,16 +244,25 @@ export const AuditLog: React.FC<AuditLogProps> = ({ onBackToOverview }) => {
           <div className="mt-3 flex items-center gap-2">
             <button
               onClick={() => {
+                setApplied(filters);
+                setPage(1);
+              }}
+              className="rounded-lg bg-purple-700 px-3 py-1.5 text-sm font-bold text-white hover:bg-purple-800 transition-all cursor-pointer"
+            >
+              Apply filters
+            </button>
+            <button
+              onClick={() => {
                 setFilters(EMPTY_FILTERS);
                 setApplied(EMPTY_FILTERS);
                 setPage(1);
               }}
-              className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm font-bold text-slate-600 hover:bg-purple-50 hover:text-purple-700 hover:border-purple-300 transition-all"
+              className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm font-bold text-slate-600 hover:bg-purple-50 hover:text-purple-700 hover:border-purple-300 transition-all cursor-pointer"
             >
               Clear filters
             </button>
             <span className="text-xs text-slate-400">
-              Filters apply automatically a moment after you stop typing. Action and entity type match exactly.
+              Hỗ trợ tìm kiếm gần đúng không phân biệt hoa/thường theo Action, Entity Type, Entity ID và tên/email Actor.
             </span>
           </div>
           <datalist id="audit-action-suggestions">

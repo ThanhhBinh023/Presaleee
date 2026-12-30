@@ -52,12 +52,8 @@ export class MeetingController {
         }
       }
 
-      if (projectRole === 'SALES_REP') {
-        throw new ForbiddenError('Đại diện kinh doanh (SALES_REP) không có quyền khởi tạo hoặc chỉnh sửa cuộc họp kỹ thuật. Vai trò này chịu trách nhiệm tiếp nhận RFP, thẩm định BANT và khởi tạo Client Portal.');
-      }
-
-      if (projectRole === 'VIEWER') {
-        throw new ForbiddenError('Tài khoản Quan sát viên (VIEWER) ở chế độ chỉ đọc, không có quyền tạo hoặc chỉnh sửa cuộc họp.');
+      if (projectRole !== 'SALES_REP') {
+        throw new ForbiddenError('Chỉ Đại diện kinh doanh (SALES_REP) mới có quyền khởi tạo hoặc chỉnh sửa cuộc họp Discovery.');
       }
 
       const statusRes = await this.dbPool.query(`
